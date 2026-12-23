@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /* void tramp(void *fn, const uint32_t *args, int count)
    Calls fn with a cdecl argument list. Every register holds a known value at
    the call; tramp_regs gets ebx, esi, edi, ebp, esp and the flags after it. */

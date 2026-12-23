@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 // Drawing of run-length coded sprites and of the 1-bit font.
 //
 // A sprite row is a 16-bit little-endian length and that many bytes of runs.

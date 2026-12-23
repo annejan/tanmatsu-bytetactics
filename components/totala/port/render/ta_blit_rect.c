@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /*
  * Rectangles: copy, keyed copy, table look-ups through a mask, fill.
  *

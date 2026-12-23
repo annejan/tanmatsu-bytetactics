@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /* IsLineVisible on its own: return value and the four changed coordinates,
    assembly against the static C helper. Prints one line; exit 1 on a difference. */
 #include <signal.h>

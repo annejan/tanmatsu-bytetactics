@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /* Compile only: ta_blit.h has the agreed names, prototypes and layouts. */
 #include <stddef.h>
 

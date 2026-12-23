@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 """Make the original drawing routines callable from the test.
 
 Input: the fork's blit.cpp and its clang object. The object has one symbol for

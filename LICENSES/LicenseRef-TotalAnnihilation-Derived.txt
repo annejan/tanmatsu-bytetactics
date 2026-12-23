@@ -1,0 +1,3 @@
+These files are derived from Total Annihilation (Cavedog Entertainment, 1997),
+through the Byte Tactics decompilation. The rights in the original belong to
+its owners. No licence is offered for these files, open or otherwise.

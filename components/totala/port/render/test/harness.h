@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /* Shared parts of the differential test of the drawing routines. */
 #ifndef BLIT_TEST_HARNESS_H
 #define BLIT_TEST_HARNESS_H

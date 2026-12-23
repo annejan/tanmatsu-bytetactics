@@ -1,0 +1,24 @@
+This repository and the app built from it are not open source as a whole.
+
+1. The game code. The game's source comes from the Byte Tactics decompilation
+   of Total Annihilation (Cavedog Entertainment, 1997) and is in a git
+   submodule, not in this repository. It is derived from the original game and
+   nobody offers a licence for it. The files here that follow that code are
+   marked LicenseRef-TotalAnnihilation-Derived: the drawing routines
+   (components/totala/port/render), the source edits (tools/host/overlay.py)
+   and a few loaders (components/totala/port/rt/game). There is no licence for
+   those either. The app contains this code.
+
+2. The rest of the port: the platform layer, the C and C++ library parts, the
+   build tools and the tests. Files marked MIT are under the MIT licence
+   (LICENSES/MIT.txt), copyright 2026 Anne Jan Brouwer. Files marked CC0-1.0
+   are under LICENSES/CC0-1.0.txt.
+
+3. The submodules have their own licence files. In byte-tactics and
+   byte-tactics-moddable the MIT licence covers the parts that their LICENSE
+   files name, and not the game source.
+
+Game data is not included. You need your own copy of the game.
+
+Total Annihilation is a trademark of its owner. This project is not connected
+with or approved by the owner.

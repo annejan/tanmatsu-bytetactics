@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /* Inputs for each routine, made from the assembly and reports/assembly.md. */
 #include <limits.h>
 #include <stdlib.h>

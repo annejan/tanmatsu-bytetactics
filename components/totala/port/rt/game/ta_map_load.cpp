@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 //
 // Loads a map file (.TNT) without holding its tile pictures twice.
 //

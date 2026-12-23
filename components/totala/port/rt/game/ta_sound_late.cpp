@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 //
 // Sound effects that load at their first play.
 //

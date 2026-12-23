@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 //
 // Models that load at their first use, one copy of each.
 //

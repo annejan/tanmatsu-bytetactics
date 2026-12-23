@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /* Differential test: the original drawing assembly against the C versions.
 
    Both run on the same memory, one after the other, so pointers and their

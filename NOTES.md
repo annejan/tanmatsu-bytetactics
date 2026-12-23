@@ -1,6 +1,8 @@
 # Total Annihilation on the Tanmatsu: notes
 
-Nothing is pushed or published until the human says so, each time.
+The repository is public since 2026-12-23, on the human's word:
+github.com/annejan/tanmatsu-bytetactics. Releases and an app repository pull
+request still wait for the human's word.
 
 ## The human's answers
 
@@ -312,12 +314,12 @@ Nothing is pushed or published until the human says so, each time.
 
 ## The badge protocol
 
-Not used yet. Before the first badgelink command: `badge_claim` with
+Before the first badgelink command: `badge_claim` with
 `sd_folders`, install with `appfs_install`, release after.
 
 ## Build list
 
-None yet.
+1. 2026-12-23, `fbebaa09...`: first boot, a skirmish played (below).
 
 ## Lessons for the skill
 
@@ -337,4 +339,6 @@ From the console, 78 to 119 s after the start:
 - Game stack: 89,932 bytes never used, of 256 KB.
 - Colour conversion takes 14 to 17 ms a picture and the copy about 4 ms: the first place to look for more speed.
 
-Not looked at yet: the misaligned float line in the log, large battles, larger maps, the keyboard as a mouse.
+The whole log (301 s, left through the main menu, exit code 0): the processor does misaligned float loads and stores itself. PSRAM never below 6,634 KB free. The simulation block was written up to 11,945 of 13,312 KB, so only 1.3 MB of it is left on this small map. 17 to 23 s from the start to the first menu picture; about 15 s to load the match, with 22 MB read from the card at about 6 MB/s.
+
+Not looked at yet: large battles, larger maps, the keyboard as a mouse.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 # Differential test of the drawing routines: original assembly against C.
 #   run.sh                 build, self-check, compare (twice: -O2, and with traps
 #                          on undefined behaviour), speed

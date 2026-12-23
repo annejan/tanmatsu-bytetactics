@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived */
 /* Time of typical calls on this PC, assembly and C. A ratio far above 1 marks a
    C version to look at; it says little about the badge itself. */
 #include <stdio.h>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 //
 // Feature definitions (features\*.tdf), with a few files in memory at a time.
 //

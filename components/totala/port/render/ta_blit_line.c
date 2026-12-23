@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 // Lines and texture spans, in C. Each routine gives the same bytes as the
 // original's x86 routine, its odd behaviour included.
 

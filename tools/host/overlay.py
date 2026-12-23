@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-TotalAnnihilation-Derived
 """Copy the fork's sources to a build folder and apply the port's edits.
 
   tools/host/overlay.py <out folder>
