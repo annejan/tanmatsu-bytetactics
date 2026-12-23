@@ -197,6 +197,19 @@ Private port. Nothing is pushed or published until the human says so.
   small map and few units; larger battles need more. Not yet broken down
   by file. Tool: `tools/host/memtrace/`.
 
+- **Where the memory goes (skirmish, Canal Crossing, 2026-12-23; gdb
+  dprintf on the loaders):**
+  - The match start loads 553 `.3DO` models and 278 `.COB` scripts: every
+    unit type and its wreck, of both sides, not only units in play. The
+    heap blocks loaded this way total about 7 MB. 24 small wreck models are
+    loaded 3 to 13 times each. Candidates: load a model at first use, share
+    the repeats.
+  - Simulation block: 12,032 KiB touched of 32,768 committed. Largest:
+    "AISearch region" 6,063,496 bytes in 2 allocations, "PLOT MEMORY"
+    3,688,464 (map size x 13 bytes), "SIM RADAR" 2,097,168 (a fixed 2 MiB
+    arena of the fork, `sim_radar.h:6`), "UNIT MEMORY" 700,280 (250 units).
+  - The map file itself: 3.5 MB, one block.
+
 - **If the code is too big (the human, 2026-12-23):** "we can load .so
   files from SD if game code too big" (as tanmatsu-scummvm does with its
   engine plugins). Loaded code sits in PSRAM, which is the scarcer
