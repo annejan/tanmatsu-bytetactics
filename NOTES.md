@@ -197,6 +197,13 @@ Private port. Nothing is pushed or published until the human says so.
   small map and few units; larger battles need more. Not yet broken down
   by file. Tool: `tools/host/memtrace/`.
 
+- **If the code is too big (the human, 2026-12-23):** "we can load .so
+  files from SD if game code too big" (as tanmatsu-scummvm does with its
+  engine plugins). Loaded code sits in PSRAM, which is the scarcer
+  resource here, so first choice is all code in the app (flash), with the
+  1.3 MB `bx_sincos_table` moved or shrunk. Plugin candidates: parts not
+  needed during a battle, such as the menus.
+
 ## The badge protocol
 
 Not used yet. Before the first badgelink command: `badge_claim` with
