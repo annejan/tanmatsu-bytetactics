@@ -1,29 +1,48 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 #
-# Syntax-check every Byte Tactics source file with the host compiler and the
+# Syntax-check every Byte Tactics source file with a host compiler and the
 # port's shim headers. The number of files that pass is the progress of
 # stage A before anything links.
 #
 # Usage: tools/host/syntax_probe.sh [-j N] [file.cpp ...]
-#   CXX=clang++ tools/host/syntax_probe.sh     # another compiler
+#   CXX=g++ tools/host/syntax_probe.sh         # GCC in place of clang
+#   TARGET=riscv32 tools/host/syntax_probe.sh  # clang for the badge's CPU
+#   BT_DIR=<checkout> STD=gnu++20 TOP=30 EXTRA="-DX=1" ...
 # Output: host/build/probe/{pass.txt,fail.txt,err/<file>.txt} and a summary.
 
 set -u
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-bt="$root/components/totala/byte-tactics"
+bt="${BT_DIR:-$root/components/totala/btm}"
 shim="$root/components/totala/shim"
-out="$root/host/build/probe"
+out="${PROBE_OUT:-$root/host/build/probe}"
 jobs=8
 if [ "${1:-}" = "-j" ]; then jobs="$2"; shift 2; fi
 
-CXX="${CXX:-g++}"
-FLAGS=(-m32 -std=gnu++98 -fsyntax-only -fpermissive -fms-extensions
-       -fsigned-char -fno-strict-aliasing -w -fmax-errors=30
-       -D__stdcall= -D__cdecl= -D__fastcall= "-D__int64=long long"
-       "-D__declspec(x)=" -D__forceinline=inline
-       -I"$shim" -I"$bt/include" -I"$bt/link" -I"$bt/src")
+CXX="${CXX:-clang++}"
+FLAGS=("-std=${STD:-gnu++20}" -fsyntax-only -fms-extensions -fsigned-char
+       -fno-strict-aliasing -fwrapv -fshort-wchar -w
+       -I"$shim" -I"$bt/include" -I"$bt/link" -I"$bt/src" -I"$bt/lib/bitexact"
+       -I"$bt")
+case "$("$CXX" --version | head -1)" in
+*clang*)
+    # The fork's own build uses clang in Microsoft mode (CMakeLists.txt,
+    # GAME_COMPILE_OPTIONS). The same mode on a non-Windows target.
+    FLAGS+=(-fms-compatibility -fms-compatibility-version=11.00
+            -fno-delete-null-pointer-checks -ferror-limit=30)
+    if [ "${TARGET:-i386}" = riscv32 ]; then
+        FLAGS+=(--target=riscv32-unknown-elf -march=rv32imafc -mabi=ilp32f)
+    else
+        FLAGS+=(-m32 -mno-sse -fasm-blocks)
+    fi ;;
+*)
+    FLAGS+=(-m32 -fpermissive -fmax-errors=30 -D__stdcall= -D__cdecl=
+            -D__fastcall= "-D__int64=long long" "-D__declspec(x)="
+            -D__forceinline=inline) ;;
+esac
 [ -f "$shim/ta_prefix.h" ] && FLAGS+=(-include "$shim/ta_prefix.h")
+# shellcheck disable=SC2206
+[ -n "${EXTRA:-}" ] && FLAGS+=(${EXTRA})
 
 rm -rf "$out"; mkdir -p "$out/err"
 cd "$bt" || exit 1
@@ -42,8 +61,8 @@ xargs -a "$out/files.txt" -P "$jobs" -I{} bash -c '
 
 touch "$out/pass.txt" "$out/fail.txt"
 total=$(wc -l < "$out/files.txt")
-echo "pass $(wc -l < "$out/pass.txt") of $total ($CXX)"
+echo "pass $(wc -l < "$out/pass.txt") of $total ($CXX ${TARGET:-i386})"
 echo "top errors:"
 cat "$out"/err/*.txt 2>/dev/null | grep -E 'error:' |
-    sed -E 's/^[^:]+:[0-9]+:[0-9]+: //; s/‘[^’]*’/‘X’/g' |
+    sed -E "s/^[^:]+:[0-9]+:[0-9]+: //; s/‘[^’]*’/‘X’/g; s/'[^']*'/'X'/g" |
     sort | uniq -c | sort -rn | head -"${TOP:-15}"

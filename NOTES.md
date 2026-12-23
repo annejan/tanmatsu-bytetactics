@@ -18,19 +18,41 @@ Private port. Nothing is pushed or published until the human says so.
 
 ## Decisions
 
-- **Engine:** HectorBailey/byte-tactics at `fc62db2` (2026-12-17), submodule
-  `components/totala/byte-tactics`, never edited. 3,267 of 3,267 game
-  functions match the Steam `TotalA.exe` (sha256
-  `3b9c0fad...84995e`, md5 `8e74a1df...5b20cd`); the installed exe has that
-  hash. Every byte of the exe is built from the repository
-  (`docs/linking.md`, "The placement link").
+- **Engine:** Byte Tactics, the matching decompilation of `TotalA.exe`
+  3.1. The port builds from the fork ozgb/byte-tactics-moddable, branch
+  `moddable`, at `4518c29` (2026-12-23): submodule `components/totala/btm`,
+  a partial clone without `reference/` and `docs/images/`, never edited.
+  Upstream HectorBailey/byte-tactics at `fc62db2` stays as a second
+  submodule (`components/totala/byte-tactics`) for its documents.
+- **Why the fork and not upstream (2026-12-23):** upstream is not a program
+  that links by its names. Its files hold private copies of globals and of
+  callees so that each function matches, and `tools/link.py` repairs 4,952
+  names by the addresses in the original exe (upstream `docs/linking.md`,
+  "The ordinary link"). The fork consolidated that: no file-scope copy of a
+  `DAT_` global is left, 7 `FUN_` and 50 `DAT_` placeholder names remain.
+  It builds with clang (Microsoft mode), and it moved every Windows call
+  behind `interfaces/host.h` (version 3.2, 173 functions; `src/host/win32/`,
+  with a headless variant). Outside `src/host/` only
+  `src/graphics/movies.cpp` includes a Windows header. It also has
+  `lib/bitexact` (C code for the x87 maths) and a test harness with traces.
+  The port is therefore: a C++ library of our own with Visual C++ 5.0's
+  layouts, an ELF link, and one new implementation of `interfaces/host.h`.
+- **Compiler:** clang, not GCC, for the game code. GCC rejects the fork's
+  members with constructors inside anonymous structs (1,775 errors); clang
+  takes them with `-fms-extensions -fms-compatibility`. The installed clang
+  23.1.8 has a riscv32 target, so the game objects for the badge can come
+  from clang and link into the ESP-IDF build. Not tried yet.
+- **The exe the decompilation matches:** the Steam `TotalA.exe`, sha256
+  `3b9c0fad...84995e`, md5 `8e74a1df...5b20cd`; the installed exe has that
+  hash.
 - **Licence:** `LICENSE` is MIT for `tools/` only. `src/` "is derived from
   Total Annihilation ... and is not offered under this or any other
   licence". A badge binary contains Cavedog's code. No app repository entry
   under an open licence is possible. The human decides on any publication.
-- **Order:** stage A, a Linux host build (`-m32`) with our own Win32 shim;
-  stage B, the x86 assembly rewritten in C and proved against the original
-  on the host; stage C, the badge.
+- **Order:** stage A, a Linux host build (`-m32`) with our own C++ library
+  and an SDL2 implementation of `interfaces/host.h`; stage B, the x86
+  assembly rewritten in C and proved against the original on the host;
+  stage C, the badge.
 - **Rejected:** TA3D (`da96975`: OpenGL only, 99 GL functions, GLSL, Qt5).
   TA-Reborn (`51439b0`: Rust, wgpu on DX12, Vulkan or Metal, no software
   path). Robot War Engine (OpenGL with GLSL). OpenKingdoms is for Kingdoms,
@@ -58,6 +80,29 @@ Private port. Nothing is pushed or published until the human says so.
   CRT names (`_strcmpi`, `_hypot`, `_alloca`), Visual C++ 5.0 STL internals
   (`vector<T>::iterator` is `T*`; `_Ufill`, `_Ucopy`), `__asm` blocks,
   missing headers (`yvals.h`, `xutility`, `io.h`, `minmax.h`).
+
+- Baseline of `tools/host/syntax_probe.sh` (all files, no shim): 83 of 277
+  pass; 138 stop at `windows.h`.
+- Host tools: `g++ -m32` links C++; clang 23.1.8 compiles Microsoft-style
+  `__asm` blocks with `-m32 -fasm-blocks -fms-extensions`, so the host
+  build can keep the original assembly as the reference for the C
+  rewrites. A 32-bit `libSDL2-2.0.so.0` and the SDL2 headers are installed:
+  the host backend can use SDL2 for window, sound and input.
+- Fork, `tools/host/syntax_probe.sh`, no stand-in headers: clang i386 in
+  Microsoft mode passes 43 of 218 files; GCC passes 36. The clang failures
+  are libstdc++ in Microsoft mode (`char16_t`), CRT names (`_strcmpi`,
+  `_hypot`, `_itoa`, `_snprintf`, `io.h`) and one bit-field size assertion
+  (`sizeof(UiOptionFlags) == 2`), not the game code.
+- Scout reports (2026-12-23) are in `reports/` (git-ignored). On upstream:
+  display-input, memory-files, audio, dialect-stl, game-layer, assembly. On
+  the fork: fork-host, fork-build. Sibling and scaffold readers wait until
+  the host build runs.
+- From the assembly report: hand-written x86 is two files, `blit.cpp` (28
+  routines, 21 needed) and the fixed-point maths (10 routines, 5 needed).
+  No self-modifying code, MMX or jump tables.
+- From the audio report: the game does not mix. It needs up to 8 voices
+  (cap 32) and one stream; effects are 11025 Hz 8-bit mono; music is CD
+  tracks 2 to 17, as `music/N.mp3` in the Steam build.
 
 ## The badge protocol
 
