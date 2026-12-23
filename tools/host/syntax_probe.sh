@@ -6,6 +6,7 @@
 # stage A before anything links.
 #
 # Usage: tools/host/syntax_probe.sh [-j N] [file.cpp ...]
+#   With no file: the port's source list (tools/host/sources.sh).
 #   CXX=g++ tools/host/syntax_probe.sh         # GCC in place of clang
 #   TARGET=riscv32 tools/host/syntax_probe.sh  # clang for the badge's CPU
 #   BT_DIR=<checkout> STD=gnu++20 TOP=30 EXTRA="-DX=1" ...
@@ -14,7 +15,7 @@
 set -u
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 bt="${BT_DIR:-$root/components/totala/btm}"
-shim="$root/components/totala/shim"
+prefix="$root/components/totala/port/rt/ta_prefix.h"
 out="${PROBE_OUT:-$root/host/build/probe}"
 jobs=8
 if [ "${1:-}" = "-j" ]; then jobs="$2"; shift 2; fi
@@ -22,8 +23,7 @@ if [ "${1:-}" = "-j" ]; then jobs="$2"; shift 2; fi
 CXX="${CXX:-clang++}"
 FLAGS=("-std=${STD:-gnu++14}" -fsyntax-only -fms-extensions -fsigned-char
        -fno-strict-aliasing -fwrapv -fshort-wchar -w
-       -I"$shim" -I"$bt/include" -I"$bt/link" -I"$bt/src" -I"$bt/lib/bitexact"
-       -I"$bt")
+       -I"$bt/include" -I"$bt/link" -I"$bt/src" -I"$bt/lib/bitexact" -I"$bt")
 case "$("$CXX" --version | head -1)" in
 *clang*)
     # The fork's own build uses clang in Microsoft mode (CMakeLists.txt,
@@ -31,8 +31,8 @@ case "$("$CXX" --version | head -1)" in
     # tables, bit-fields, mangled names) in ELF objects, with no system
     # headers but the port's own (SYSINC, a colon-separated list).
     FLAGS+=(-fms-compatibility -fms-compatibility-version=11.00
-            -fno-delete-null-pointer-checks -fno-rtti -ffp-contract=off
-            -ferror-limit=30 -nostdinc -nostdinc++)
+            -fno-delete-null-pointer-checks -fno-rtti -fno-exceptions
+            -ffp-contract=off -ferror-limit=30 -nostdinc -nostdinc++)
     sysinc="${SYSINC:-$root/components/totala/libcxx5/include:$root/components/totala/crt/include}"
     IFS=: read -ra dirs <<< "$sysinc"
     for d in "${dirs[@]}"; do FLAGS+=(-isystem "$d"); done
@@ -40,21 +40,22 @@ case "$("$CXX" --version | head -1)" in
         FLAGS+=(--target=riscv32-unknown-windows-msvc-elf -march=rv32imafc
                 -mabi=ilp32f -D_MSC_VER=1100)
     else
-        FLAGS+=(--target=i686-pc-windows-msvc-elf -mno-sse)
+        # -mrtd: __stdcall is the default convention, as with the fork's /Gz.
+        FLAGS+=(--target=i686-pc-windows-msvc-elf -mno-sse -mrtd)
     fi ;;
 *)
     FLAGS+=(-m32 -fpermissive -fmax-errors=30 -D__stdcall= -D__cdecl=
             -D__fastcall= "-D__int64=long long" "-D__declspec(x)="
             -D__forceinline=inline) ;;
 esac
-[ -f "$shim/ta_prefix.h" ] && FLAGS+=(-include "$shim/ta_prefix.h")
+[ -f "$prefix" ] && FLAGS+=(-include "$prefix")
 # shellcheck disable=SC2206
 [ -n "${EXTRA:-}" ] && FLAGS+=(${EXTRA})
 
 rm -rf "$out"; mkdir -p "$out/err"
 cd "$bt" || exit 1
 if [ $# -gt 0 ]; then printf '%s\n' "$@" > "$out/files.txt"
-else find src -name '*.cpp' | sort > "$out/files.txt"; fi
+else "$root/tools/host/sources.sh" > "$out/files.txt"; fi
 
 export out CXX
 # Pass the flag array through the environment, one flag per line.
