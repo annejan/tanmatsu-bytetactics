@@ -20,7 +20,6 @@
 #include "ta_path.h"
 #include "ta_sys.h"
 #ifdef ESP_PLATFORM
-#include "esp_heap_caps.h"
 #include "esp_log.h"
 #endif
 
@@ -340,21 +339,6 @@ void ta_sys_init(int argc, char **argv)
     ta_log("sys: home root %s%s", g_home_dir, TA_OWN_LOG && g_log_fd < 0 ? " (cannot write ta.log)" : "");
     ta_log("sys: command line \"%s\"", g_cmdline);
 }
-
-#ifdef ESP_PLATFORM
-/* What models and scripts of later units, pictures and saved games may still need. */
-#define HEAP_KEEP_BYTES (1536u << 10)
-
-int ta_memory_low(void)
-{
-    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) < HEAP_KEEP_BYTES;
-}
-#else
-int ta_memory_low(void)
-{
-    return 0;
-}
-#endif
 
 void ta_sys_shutdown(void)
 {

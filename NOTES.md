@@ -124,8 +124,8 @@ request still wait for the human's word.
   later), `components/totala/port/rt/` and `host/` (start-up, static
   initialisers, compiler helpers, stubs, the link and the alias step).
 - **Left out at first:** network play (33 `host_net_*` stubs), movies (the
-  15 Smacker symbols as stubs), music (the host reports no disc), the
-  WebAssembly modules (`-modules=native`).
+  15 Smacker symbols as stubs), music (the host reported no disc; build 2 has
+  a player), the WebAssembly modules (`-modules=native`).
 - **Memory, open:** the fork commits a 32 MiB simulation block before the
   window opens (`host_mem_commit`), and 32 MiB is the least its code
   takes. The badge has about 28 MB of PSRAM free. Measure the block's real
@@ -231,8 +231,9 @@ request still wait for the human's word.
   1.3 MB, GAF picture files 5.8 MB in 38 blocks (largest 0.9 MB). The
   pictures are now the largest group, so load at first use matters there
   too.
-- **Open:** after surrendering from the paused in-game menu, the next match
-  starts with PAUSED on screen. Not known whether the original does this too.
+- After surrendering from the paused in-game menu, the next match started with
+  PAUSED on screen. Fixed for build 2 (below). By its code the original does
+  this too.
 - **Second saving: models load at first use** (same file, handles in the
   game's tables). Live heap 28.60 to 25.35 MB. A 55 s match loaded 6 models:
   both commanders, four buildings and wrecks (`4x4a` in the middle of the
@@ -308,9 +309,8 @@ request still wait for the human's word.
   times at the first start; with less than 1.5 MB of PSRAM free, sounds that
   are not loaded stay silent and silent ones are freed. `application.bin` is
   now 2,426,128 bytes, static internal RAM about 126.7 KB.
-- Open: a campaign map that is too large ends the app with a message. Only the
-  skirmish menu asks `ta_map_fits()` first. The power button saves the
-  settings, not the match.
+- Build 1: a campaign map that is too large ends the app with a message. Fixed
+  for build 2 (below). The power button saves the settings, not the match.
 
 ## The badge protocol
 
@@ -322,6 +322,29 @@ Before the first badgelink command: `badge_claim` with
 1. 2026-12-23, `fbebaa09...`: first boot, a skirmish played (below).
 
 ## Lessons for the skill
+
+- Two crashes that both read "`Illegal instruction` on core 1 in `IDLE1`" have
+  different causes. That line only says that an assert fired there: look up the
+  stack addresses in the ELF.
+  1. Amiga, profiler run: `tlsf_free` from `prvDeleteTCB` in the idle task, so
+     the heap was damaged. Same functions and stack layout as its crash on
+     leaving (a notify to a freed task, fixed in tanmatsu-amiga e7470d6). It
+     only seemed to come a second after the start: the last lines of the log
+     had not reached the card.
+  2. Heroes II, build 5's first start: `assert(0)` in
+     `esp_ipc_isr_release_other_cpu` (ESP-IDF v6.0.2 `esp_ipc_isr.c:141`), from
+     `do_switch` (`esp_pm/pm_impl.c`), a change of the processor's clock. Of 84
+     ELFs on disk only Heroes II's fits, so it was probably its own crash and
+     not another app's. The panel's lock stops these changes, so it must have
+     been before the panel started. Why the counter was wrong is not known.
+     Any app with `CONFIG_PM_ENABLE` and `CONFIG_PM_DFS_INIT_AUTO` runs this
+     code at the start. The launcher and GraceLoader have power management off.
+  Source: crash records and ELFs, read on 2026-12-23. Badge: yes (the crashes),
+  no (a fix for 2). Belongs: symptoms/3-crash-at-load.md, diagnostics.md.
+- `tpk_sdlog`: a task on the other core that logs or calls `tpk_sdlog_sync()`
+  during `tpk_sdlog_stop()` can notify the writer after it was deleted. The
+  window is small; read in the code, never seen. Suspending the writer in place
+  of deleting it closes it. Badge: no. Belongs: tanmatsu-port-kit.
 
 - A matching decompilation can be a port source: its Win32 surface is
   measured exactly by matching the exe's import names (`objdump -p`)
@@ -342,3 +365,150 @@ From the console, 78 to 119 s after the start:
 The whole log (301 s, left through the main menu, exit code 0): the processor does misaligned float loads and stores itself. PSRAM never below 6,634 KB free. The simulation block was written up to 11,945 of 13,312 KB, so only 1.3 MB of it is left on this small map. 17 to 23 s from the start to the first menu picture; about 15 s to load the match, with 22 MB read from the card at about 6 MB/s.
 
 Not looked at yet: large battles, larger maps, the keyboard as a mouse.
+
+## Build 2 (2026-12-23), not run on a badge yet
+
+`application.bin` 2,467,568 bytes of 3,276,800 (build 1: 2,426,128), SHA-256
+`bcbeab73...`; copies in `host/build/fb/b3.bin` and `b3.elf`. The first build 2,
+`5b6f8b33...` (`b2.bin`), is from before the review and must not be used: see
+"After the review". Everything below was measured on the PC, unless it says
+otherwise. The aim: a big army must not make the game less stable.
+
+### Memory against build 1
+
+| | build 1 | build 2 |
+|---|---|---|
+| static internal RAM (code, data, bss) | 126,840 bytes | 129,352 bytes |
+| static PSRAM | 175,340 bytes | 175,360 bytes |
+| simulation block, taken at the start | 13 MB | 14 MB |
+| taken while running, PSRAM | | profiler 128 KB, music 212 KB |
+| taken while running, internal RAM | | strips 31 KB, music about 36 KB |
+
+By that sum about 16.7 MB of PSRAM is free at the start (build 1: 17,728 KB)
+and about 225 KB of internal RAM in a match (build 1: 298 KB). Check both in
+the first log.
+
+### Decisions
+
+- **`-fcheck-new` (`gen_build.py`), the most important fix.** The game's pool
+  of 1,000 effects answers 0 from `operator new` when it is full. clang had
+  dropped the game's test for that and wrote through the null pointer. A battle
+  of 270 units crashed that way on the PC with 1.6 MB free. The disassembly of
+  `EmitWhiteSmoke` in the badge's ELF file has the test for 0 now.
+- **Simulation block 14 MB, not 15.** With 15 too little heap would be left for
+  menus, saves and sounds.
+- **Unit limit 100 to 200 a player**, as many as the map leaves room for
+  (`ta_skirmish_fits()`); 2 players on Canal Crossing: 160. `UnitLimit` in
+  `totala.ini` sets the most.
+- **Gates before memory runs out** (`port/rt/game/ta_room.cpp`), because the
+  game ends the program when an allocation fails: no new unit below 1.5 MB of
+  heap or 256 KB of block, no wreck below 1,280 KB or 128 KB, no new sound below
+  1.5 MB, no order at the end of a list below 192 KB of block, no background for
+  an in-game screen below 1 MB, no Save Game screen without the save's estimated
+  size. While a saved game loads, units and wrecks ask for 384 KB and 64 KB only. The log lines start with `room:`.
+- **Maps and missions that do not fit are refused before anything loads**
+  (`ta_match_start.cpp`, `ta_map_load.cpp`): a skirmish, a mission, a saved
+  game and a restart. The check has two parts, the block and the pictures of
+  the map's features. City maps have up to 15 MB of those. The integration
+  added the second part for missions: Black Box and Krocark Firebase Complex
+  (Battle Tactics) passed the first part only. Of 175 missions 8 are refused:
+  Core Contingency Arm 1, 2, 3, 12 and Core 12, the Krogoth Encounter, and
+  these two. The skirmish maps refused for their pictures: Steel Jungle,
+  Assault on Suburbia, Town & Country, Eastside Westside, Trout Farm.
+- **A match no longer starts paused**, except a loaded game, as in the original.
+  A saved game brings its unit limit before the units get their memory.
+- **Pictures in strips by DMA** (`tan_video.c`): the CPU turns 16 columns into
+  internal RAM and the AXI DMA writes them to the panel. PSRAM traffic for a
+  whole picture 0.9 MB, was 2.4 MB (arithmetic). Estimated 7 to 10 ms a
+  picture, was about 23 ms in busy scenes (build 1's log). The picture's lock
+  is held longer: 7 to 10 ms, was 2 to 6. `TA_NO_STRIPS=1` in `ta.cfg` brings
+  the old way back. Not the PPA: two passes and 2.1 MB a picture.
+- **Profiler in debug builds** (`tan_profile.c`): `/sd/totala/profile.bin` at a
+  normal end, read by `tools/host/profile_report.py` with the ELF file of that
+  build. Its buffer was halved to 128 KB in the integration, for the heap in a
+  big battle: 41 s at 100 samples a second, then half as many, and so on.
+  `TA_PROFILE=0` turns it off.
+- **512 KB L2 cache: only `make build CACHE=512`.** It would leave an estimated
+  10 to 20 KB of internal RAM. Do not give it to a player.
+- **Music** (`port/host_audio/ta_music.c`, minimp3, CC0, pinned): plays
+  `/sd/totala/music/2.mp3` to `17.mp3` as the CD tracks. Without the folder the
+  game has no disc, as before, and no memory is taken. `TA_MUSIC=0` turns it
+  off. The main menu is silent in the original too. Estimated 7 to 12% of
+  core 1.
+
+### Measured
+
+- (Before the review, with the unit gate at 1 MB.) Big battles with the badge's heap (`tools/host/army`: `build.sh`, then
+  `play.sh`). All ended with exit 0. The heap was 16,448 KB: 16,704 KB less
+  256 KB for the profiler, which has 128 KB now. Every unit type of both sides,
+  about 60 s, music on:
+
+  | map | most units in the log | least heap free | block written |
+  |---|---|---|---|
+  | Canal Crossing | 308 | 1,174 KB | 13,812 of 14,336 KB |
+  | Sail Away | 257 | 1,285 KB | 13,728 KB |
+  | Metal Gridlock | 257 | 2,047 KB | 13,636 KB |
+  | Brain Coral | 335 | 2,120 KB | 13,688 KB |
+  | Canal Crossing, second match | 302 | 1,313 KB | 13,664 KB |
+
+- Four minutes with a new wave every 4.5 s, 16,576 KB of heap: least 901 KB on
+  Canal Crossing, 1,178 on Sail Away, 1,776 on Metal Gridlock. With 16,000 KB:
+  units and wrecks were refused, least 740 KB, no crash.
+- The PC's heap model is pessimistic: for `b.txt` it gave about 500 KB less
+  than build 1's log.
+- The badge's own library in `rvrun`: the skirmish with the wind generator, and
+  a battle of 272 units for 70 s. Exit 0, 172,304 bytes of stack used of
+  256 KB. This run has no heap limit.
+- `sim_test.sh`: SIMULATION SAME (5 matches). The tests of render,
+  host_common, host_sdl, host_tanmatsu and host_audio pass.
+
+### After the review
+
+Measured on the PC with the badge's sizes and 16,576 KB of heap. The armies come
+from cheat codes that make every unit type, which takes more memory than a normal
+match.
+
+- **The Save Game screen ended the program in a big battle** on Red Triangle,
+  King of the Hill and Fox Holes. The heap shrinks by up to 450 KB more after the
+  unit gate closes, and the menu with its screen and a message box take the rest.
+  Now the in-game menu asks for the save's room before it opens the screen. If
+  there is too little, a line in the message area says so and the menu stays
+  open. The message box opens only when its own memory is there. The same runs end
+  with exit 0. Least free heap: 887 KB after 25 s of battle, 696 KB after three
+  minutes, 676 KB with the Options, Settings, Help and Exit screens, 554 KB with
+  two restarts, a save and a load (Fox Holes).
+- **Orders with Shift filled the simulation block.** 130 to 165 units with 56 to
+  84 orders each ended the program. Now the gate leaves out a queued order below
+  192 KB. The same scripts, and one with 110 clicks, end with exit 0.
+- **The estimate of a saved game counts the orders** (288 bytes each). With the
+  heap cut to just above the estimate the save works, with 318 KB left (about
+  3,300 orders) and 258 KB (no queued orders).
+- **A saved game that loads goes through `CreateUnit()` too.** With the flat gate
+  a match with 248 units came back with 193 on a 14,400 KB heap, without a
+  message. Now all 248 come back, with 727 KB left at the least.
+- **The unit limit of the settings** is kept when the program starts. A saved
+  game loaded before the first skirmish had made its own limit the most for all
+  later skirmishes (130 in place of 200).
+- **The profiler** took pointers to constant data for callers: both are in the
+  address range of flash. It uses the linker's symbols now.
+
+### To look for in the first log
+
+- `pictures go to the panel in strips, by DMA`; then in `pres: panel` the
+  pictures a second and `locked`. Wrong strips, a blue flash or sound underruns:
+  set `TA_NO_STRIPS=1`.
+- `mem (start)` and the least free PSRAM; every `room:` line (`the menu`, `a
+  save` and `no save` show the heap at that moment, `no room for one more order`
+  the block); `model: cannot
+  read`.
+- `music: ... gaps` should stay 0.
+
+### Open
+
+- Nothing of build 2 has run on a badge. The speed with 200 to 300 units is
+  unknown.
+- Memory of a long mission with a big army, and winning a mission and going on
+  to the next one.
+- A crash leaves no profile.
+- A save with thousands of queued orders may be slow on the badge: the game looks
+  through all names for each new one. Not measured.

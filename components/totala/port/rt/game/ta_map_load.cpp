@@ -16,7 +16,7 @@
 // some megabytes. A large map with few tiles and a small map with many fit in
 // the same block.
 //
-// ta_map_fits() tells from the header of a map file whether a match on the
+// ta_map_fits_units() tells from the header of a map file whether a match on the
 // map has room in memory. The menu asks it before a match starts.
 //
 // Used on the loading thread and by the menu, never at the same time.
@@ -31,7 +31,15 @@
 #pragma pack(push, 1)
 #include "game/game.h"
 #pragma pack(pop)
+#include "../interfaces/host.h"
+#include "../interfaces/seams.h"
 #include "../link/globals.h"
+
+void __stdcall LoadFeatureFileList();
+void __cdecl FreeFeatureFileList();
+TdfFile* __stdcall FindFeatureFile(const char* name);
+void* __cdecl GameAlloc(unsigned int size);
+extern "C" unsigned int __cdecl tacrt_heap_free(void);
 
 namespace {
 
@@ -52,7 +60,25 @@ const unsigned int kBytesPerTwoCells = 46;
 const unsigned int kBytesPerUnit = 5000;
 const unsigned int kTooLarge = 0xffffffff;
 
+const unsigned int kLeastLimit = 100; // units a player, in kMatchBytes and at the least in a skirmish
+const unsigned int kTableBytes = 10 * (280 + 12);
+const unsigned int kLimitStep = 10;
+// Above the least limit, room for the wrecks and what ta_room.cpp keeps free.
+const unsigned int kSpareUnits = 60;
+
+// The heap: what a match takes without the pictures of its features, and what
+// a battle with many kinds of units and sounds takes later.
+const unsigned int kMatchHeap = 3700u << 10;
+const unsigned int kBattleHeap = 2500u << 10;
+const int kManyFeatures = 75; // kinds; a map with fewer never had too many pictures
+
+struct FeatureName {
+    int index;
+    char name[128];
+};
+
 unsigned char* s_tiles;
+unsigned int s_wanted = kLeastLimit; // the unit limit of the settings
 
 // Reads bytes in small steps, so that the progress bar moves.
 void ReadPart(FileHandle* file, unsigned char* to, int bytes, int* done, int size)
@@ -84,6 +110,52 @@ unsigned int BlockNeeded(const char* path)
     if (cells > 0x1000000)
         return kTooLarge;
     return kMatchBytes + (cells / 2 + 1) * kBytesPerTwoCells + (unsigned int)head[TILE_COUNT] * kTileBytes;
+}
+
+// The bytes of the picture files of the features on a map. A map with city
+// buildings has up to 20 MB of them; the other maps have 4 MB at most.
+unsigned int FeaturePictures(const char* path)
+{
+    int head[HEADER_WORDS];
+    FileHandle* file = HAPI_OpenFileRead(path);
+    if (file == nullptr)
+        return 0;
+    memset(head, 0, sizeof head);
+    HAPI_readfromfile(file, head, sizeof head);
+    int count = head[FEATURE_COUNT];
+    if (count <= kManyFeatures || count > 0x1000) {
+        HAPI_CloseFile(file);
+        return 0;
+    }
+    FeatureName* names = (FeatureName*)GameAlloc(count * sizeof(FeatureName));
+    memset(names, 0, count * sizeof(FeatureName));
+    HAPI_SeekFile(file, head[FEATURES]);
+    HAPI_readfromfile(file, names, count * sizeof(FeatureName));
+    HAPI_CloseFile(file);
+
+    unsigned int bytes = 0;
+    LoadFeatureFileList();
+    for (int i = 0; i < count; i++) {
+        // The name of the feature makes place for the name of its pictures.
+        char gaf[sizeof names->name];
+        names[i].name[sizeof names->name - 1] = 0;
+        TdfFile* found = FindFeatureFile(names[i].name);
+        gaf[0] = 0;
+        if (found != nullptr)
+            found->GetString(gaf, "filename", sizeof gaf, "");
+        strcpy(names[i].name, gaf);
+        bool counted = gaf[0] == 0;
+        for (int k = 0; k < i && !counted; k++)
+            counted = _stricmp(names[k].name, gaf) == 0;
+        if (counted)
+            continue;
+        char full[256];
+        BuildDataPath(full, "anims", gaf, "GAF");
+        bytes += HAPI_FileLengthByName(full);
+    }
+    FreeFeatureFileList();
+    GameFreeThunk(names);
+    return bytes;
 }
 
 void MoveOffset(int* head, int word, int from, int by)
@@ -146,11 +218,65 @@ void* __cdecl ta_map_tiles(void)
     return set;
 }
 
-// 1 when the block has room for a match on this map in which every player
-// has all the units that the settings allow.
-int __cdecl ta_map_fits(const char* path)
+// The room for units when the match takes `needed` bytes without them. Above
+// the least limit the tables of the units are larger too: 280 bytes for each
+// unit of ten players, and 12 more.
+static bool Fits(unsigned int needed, unsigned int limit, unsigned int units)
 {
-    unsigned int units = (unsigned int)g_game->maxUnits_37eec * g_game->numPlayers;
-    unsigned int needed = BlockNeeded(path);
+    if (needed == kTooLarge)
+        return false;
+    if (limit > kLeastLimit)
+        needed += (limit - kLeastLimit) * kTableBytes;
     return needed <= kSimBlockBytes && units * kBytesPerUnit <= kSimBlockBytes - needed;
+}
+
+// 1 when the heap has room for the pictures of the features on this map.
+static bool PicturesFit(const char* path)
+{
+    unsigned int pictures = FeaturePictures(path);
+    return pictures == 0 || pictures + kMatchHeap + kBattleHeap <= tacrt_heap_free();
+}
+
+// 1 when there is room for a match on this map with this many units: in the
+// block, and in the heap for the pictures of the map. Two missions of Battle
+// Tactics have too many pictures (Krocark Firebase Complex and Black Box).
+int __cdecl ta_map_fits_units(const char* path, unsigned int units)
+{
+    if (!kFixedBlock)
+        return 1;
+    // ta_map_load() asks for the room of 100 units.
+    if (units < 100)
+        units = 100;
+    unsigned int limit = g_seams.mission->GetGameType() == 1 ? g_game->maxUnitsSetting : g_game->maxUnits_37eec;
+    return Fits(BlockNeeded(path), limit, units) && PicturesFit(path);
+}
+
+// The game calls this once, when it has read the settings.
+void __cdecl ta_unit_limit_wanted(int limit)
+{
+    s_wanted = limit;
+}
+
+// 1 when a skirmish on this map has room for 100 units of every player and for
+// the pictures of the map. Then it also sets the unit limit of the match: as
+// many as there is room for when every player has them all, up to the limit of
+// the settings. The menu asks this when the player starts a skirmish. A saved game brings its own limit.
+int __cdecl ta_skirmish_fits(const char* path)
+{
+    if (!kFixedBlock)
+        return 1;
+    unsigned int limit = s_wanted < kLeastLimit ? s_wanted : kLeastLimit;
+    unsigned int needed = BlockNeeded(path);
+    if (!Fits(needed, limit, kLeastLimit * g_game->numPlayers))
+        return 0;
+    if (!PicturesFit(path))
+        return 0;
+    while (limit + kLimitStep <= s_wanted
+           && Fits(needed, limit + kLimitStep, (limit + kLimitStep) * g_game->numPlayers + kSpareUnits))
+        limit += kLimitStep;
+    g_game->maxUnits_37eec = (unsigned short)limit;
+    char line[80];
+    sprintf(line, "room: up to %u units for each of %d players\n", limit, (int)g_game->numPlayers);
+    host_log(line);
+    return 1;
 }

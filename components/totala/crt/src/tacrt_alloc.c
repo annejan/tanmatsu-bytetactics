@@ -23,6 +23,10 @@
 #include <malloc.h>
 #endif
 
+#ifndef ESP_PLATFORM
+#include <dlfcn.h>
+#endif
+
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #define PLATFORM_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -164,6 +168,38 @@ int tacrt_heapchk(void)
 int tacrt_heapmin(void)
 {
     return 0;
+}
+
+/*
+ * How much is left. The game stops making units and sounds before the heap is
+ * empty (port/rt/game/ta_room.cpp). The PC has no limit, unless a test puts
+ * its own heap under the program (tools/host/army/badgeheap.c).
+ */
+unsigned int tacrt_heap_free(void)
+{
+#ifdef ESP_PLATFORM
+    return heap_caps_get_free_size(PLATFORM_CAPS);
+#else
+    static size_t (*test_heap)(void);
+    static int looked;
+
+    if (!looked) {
+        looked = 1;
+        test_heap = (size_t(*)(void))dlsym(RTLD_DEFAULT, "ta_test_heap_free");
+    }
+    return test_heap != NULL ? test_heap() : 0x40000000u;
+#endif
+}
+
+/* 1 when a block of this size can be had now. Taking one is the quick way to
+ * know: the allocator finds it in constant time, and a walk over the heap for
+ * its largest part takes milliseconds. */
+int tacrt_heap_has(unsigned int size)
+{
+    void *block = platform_malloc(size);
+
+    free(block);
+    return block != NULL;
 }
 
 /*

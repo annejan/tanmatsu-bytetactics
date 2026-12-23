@@ -65,7 +65,10 @@ GAME_COMMON = (
 GAME_CC = "-mno-sse -mrtd"
 # The fork compiles its bit-exact library for SSE2 and with the C convention.
 BITEXACT_CC = "-msse2 -mfpmath=sse"
-CXX = f"-std=gnu++14 -fno-rtti -fno-exceptions -fno-sized-deallocation -Xclang -fno-assume-sane-operator-new -include {TA}/port/rt/ta_prefix.h"
+# -fcheck-new: the game's pools answer 0 from operator new when they are full
+# (1,000 effects), and its code tests for that. Without the flag clang drops the
+# test and builds the object at address 0. A big battle fills the pool.
+CXX = f"-std=gnu++14 -fno-rtti -fno-exceptions -fno-sized-deallocation -fcheck-new -Xclang -fno-assume-sane-operator-new -include {TA}/port/rt/ta_prefix.h"
 NATIVE = (
     "-m32 -std=gnu11 -O2 -g -fno-pie -mstackrealign -Wall -Wextra -D_GNU_SOURCE -D_REENTRANT "
     f"-I{TA}/port -I{TA}/port/host_common -I{TA}/port/host_audio -I{TA}/port/host_sdl -I{TA}/crt/src "

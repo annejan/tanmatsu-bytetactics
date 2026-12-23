@@ -28,8 +28,6 @@
 
 static const char TAG[] = "ta-main";
 
-/* The game keeps large buffers on the stack in places. It lies in PSRAM. */
-#define GAME_STACK_SIZE (256 * 1024)
 /* How long the game gets to stop after the power button. */
 #define LEAVE_TIMEOUT_MS 3000
 #define HEARTBEAT_MS 5000
@@ -217,6 +215,9 @@ void tan_exit(int code)
     ta_settings_flush(1);
     prints_to_console();
     ESP_LOGI(TAG, "the end, code %d", code);
+    /* The log first: it is on the card when this write fails. */
+    tpk_sdlog_flush();
+    tan_profile_write();
     tpk_sdlog_flush();
     if (code != 0 && g_fatal != NULL) {
         tan_fatal_fn fatal = g_fatal;
@@ -269,6 +270,7 @@ static void *game_thread(void *arg)
     cfg.pin_to_core = TAN_HELPER_CORE;
     cfg.thread_name = "ta-service";
     esp_pthread_set_cfg(&cfg);
+    tan_profile_start(TAN_GAME_CORE);
     ta_main(1, argv);
     return NULL;
 }
@@ -295,7 +297,7 @@ void tan_start(tan_fatal_fn fatal)
     ta_mem_report("start");
 
     /* A pthread and not a bare task: the event queue asks for pthread_self(). */
-    cfg.stack_size = GAME_STACK_SIZE;
+    cfg.stack_size = TAN_GAME_STACK_SIZE;
     cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     cfg.prio = TAN_GAME_PRIORITY;
     cfg.pin_to_core = TAN_GAME_CORE;
@@ -303,7 +305,7 @@ void tan_start(tan_fatal_fn fatal)
     esp_pthread_set_cfg(&cfg);
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, GAME_STACK_SIZE);
+    pthread_attr_setstacksize(&attr, TAN_GAME_STACK_SIZE);
     err = pthread_create(&thread, &attr, game_thread, NULL);
     if (err != 0) {
         ESP_LOGE(TAG, "cannot start the game's thread (error %d)", err);

@@ -9,15 +9,21 @@
 // and loads the file at the first call. The last ta_model_put() frees it.
 // A model stays loaded until then: live objects point into it.
 //
+// ta_model_use() returns null when the file cannot be read. CreateUnit and
+// PlaceFeature ask for the model first (ta_room.cpp) and then make nothing, so
+// every object that exists has its model. The game's LoadObject3d ends the
+// program instead.
+//
 // The handles are made on the loading thread, before the match runs; models
 // are used on the main thread after that. Nothing here is locked.
 // Compiled on the game side.
 
+#include <stdio.h>
 #include <string.h>
 
+#include "../../interfaces/host.h"
 #include "util/engine_services.h"
 
-void* __stdcall LoadObject3d(const char* name);
 void* __cdecl GameAlloc(unsigned int size);
 
 namespace {
@@ -30,6 +36,23 @@ struct Entry {
 };
 
 Entry* s_first;
+
+// The game's LoadObject3d, without the end of the program.
+void* Load(const char* name)
+{
+    char path[256];
+    BuildDataPath(path, "objects3d", name, "3DO");
+    Object3do* model = (Object3do*)Load3do(path);
+    if (model == nullptr) {
+        char line[300];
+        sprintf(line, "model: cannot read %s\n", path);
+        host_log(line);
+        return nullptr;
+    }
+    MirrorObject(model);
+    BindModelTextures(model, name);
+    return model;
+}
 
 }
 
@@ -54,7 +77,7 @@ void* __cdecl ta_model_use(void* handle)
 {
     Entry* e = (Entry*)handle;
     if (e != nullptr && e->model == nullptr)
-        e->model = LoadObject3d(e->name);
+        e->model = Load(e->name);
     return e != nullptr ? e->model : nullptr;
 }
 

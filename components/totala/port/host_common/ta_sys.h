@@ -49,12 +49,6 @@ void ta_hook_thread_enter(void);
 void ta_hook_thread_leave(void);
 unsigned ta_hook_clipboard_text(char *buf, unsigned size);
 
-/*
- * For the game side: 1 when the heap has so little left that the game
- * should go on without a sound that is not loaded yet. Always 0 on the PC.
- */
-int ta_memory_low(void);
-
 /* ---- Between the files of port/host_common ---- */
 
 /* host_time.c: the clock that host_time_ms() and the log share. */

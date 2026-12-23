@@ -32,7 +32,9 @@ BADGE = "x86 assembly only on x86; a log line or a trap on the badge"
 BREAKPOINT = "#ifdef __i386__\n            __asm int 3\n#else\n            __builtin_trap();\n#endif\n"
 MAP_PARTS = "the map file without its tile pictures (port/rt/game/ta_map_load.cpp)"
 FEATURE_FILES = "feature definitions stay on the card (port/rt/game/ta_feature_tdf.cpp)"
+MATCH = "the start of a match (port/rt/game/ta_match_start.cpp)"
 LOW_MEMORY = "sizes for the badge's memory"
+ROOM = "no unit and no wreck when memory runs low (port/rt/game/ta_room.cpp)"
 UNIT_MODEL = "LoadNative((unsigned)((void **)g_game->types.get())[{}->unitDefIndex])"
 USE_MODEL = "ta_model_use(((void **)g_game->types.get())[{}->unitDefIndex])"
 DECLARE = "void* __cdecl ta_model_get(const char*);\nvoid* __cdecl ta_model_use(void*);\nvoid __cdecl ta_model_put(void*);\n"
@@ -42,7 +44,9 @@ DECLARE_SOUNDS = ("void* __cdecl ta_sound_get(const char*);\nvoid** __cdecl ta_s
                   "void __cdecl ta_sound_put(void*);\n")
 
 DECLARE_MAPS = ("void* __cdecl ta_map_load(const char*);\nvoid* __cdecl ta_map_tiles(void);\n"
-                "int __cdecl ta_map_fits(const char*);\n")
+                "int __cdecl ta_skirmish_fits(const char*);\n")
+DECLARE_MATCH = ("int __cdecl ta_mission_fits(void);\nvoid __cdecl ta_match_too_large(void);\n"
+                 "int __cdecl ta_match_may_start(void);\nvoid __cdecl ta_match_say_refused(void);\n")
 DECLARE_FEATURES = ("class TdfFile;\nvoid __cdecl ta_feature_file(const char*);\n"
                     "TdfFile* __cdecl ta_feature_find(const char*);\nvoid __cdecl ta_feature_files_free(void);\n")
 
@@ -132,23 +136,76 @@ EDITS = (
     ("src/debug/debug_lib.cpp", BADGE, "if (*bytes != *pattern)\n            __asm int 3\n",
      "if (*bytes != *pattern)\n" + BREAKPOINT),
     # --- Badge build (end) ---
+    # --- The start of a match (begin) ---
+    # The original clears the pause only for a network game. It starts the
+    # next match paused after "Exit to Menu" in the paused in-game menu, and
+    # after the list of saved games was opened. A saved game starts paused.
+    ("src/game/game_load.cpp", MATCH, "    g_game->ticks = 0;\n\n    const PlayerInfo* hostInfo = nullptr;\n",
+     "    g_game->ticks = 0;\n    if (g_game->pendingSaveStore == 0)\n        g_game->otherFlags &= 0xfffe;\n\n"
+     "    const PlayerInfo* hostInfo = nullptr;\n"),
+    ("src/game/main_loop.cpp", MATCH, "    if (g_game->bits_2a44.bit2 && g_seams.mission->GetGameType() == 1) {\n",
+     "    if (g_game->bits_2a44.bit2 && (g_seams.mission->GetGameType() == 1 || g_seams.mission->GetGameType() == 2)\n"
+     "        && !ta_match_may_start())\n        return;\n"
+     "    if (g_game->bits_2a44.bit2 && g_seams.mission->GetGameType() == 1) {\n"),
+    ("src/frontend/frontend.cpp", MATCH, "            OpenMainMenu();\n", "            OpenMainMenu();\n            ta_match_say_refused();\n"),
+    ("src/frontend/campaign_menu.cpp", MATCH,
+     "        PlaySoundByName(\"BigButton\", 0);\n        RegisterDataArchives();\n        SetCursorMode(0x14);\n",
+     "        PlaySoundByName(\"BigButton\", 0);\n        RegisterDataArchives();\n"
+     "        if (!ta_mission_fits()) {\n            ta_match_too_large();\n            ClearSelectedGadget(menu);\n"
+     "            return;\n        }\n        SetCursorMode(0x14);\n"),
+    # --- The start of a match (end) ---
 )
 
 # Only with TA_BADGE=1.
 LOW_MEMORY_EDITS = (
+    # A full block or heap ends the program, so the game asks before it grows.
+    ("src/state/block.cpp", ROOM, "void* __cdecl SimBlockBase()\n{",
+     "void __cdecl SimBlockRoom(unsigned int* inUse, unsigned int* largest)\n{\n"
+     "    Guard guard;\n    unsigned int most = 0;\n"
+     "    for (unsigned int off = Head()->freeHead; off != 0; off = At(off)->aux) {\n"
+     "        unsigned int size = At(off)->size & ~kFreeBit;\n        if (size > most)\n            most = size;\n    }\n"
+     "    *inUse = Head()->inUse;\n    *largest = most;\n}\n\nvoid* __cdecl SimBlockBase()\n{"),
+    ("src/units/units.cpp", ROOM, "found:\n", "found:\n    if (!ta_room_for_unit(typeId))\n        return 0;\n"),
+    ("src/map/features.cpp", ROOM,
+     "        return 0;\n    for (int z = 0; z < f->footprint.y; z++) {\n        Cell* c = &cell[z * g_game->width];\n"
+     "        for (int x = 0; x < f->footprint.x; x++, c++) {\n            if (c->feature != 0xffff && !RemoveFeature(c, 0))",
+     "        return 0;\n    if (!f->noobject && !ta_room_for_wreck(f->object))\n        return 0;\n"
+     "    for (int z = 0; z < f->footprint.y; z++) {\n        Cell* c = &cell[z * g_game->width];\n"
+     "        for (int x = 0; x < f->footprint.x; x++, c++) {\n            if (c->feature != 0xffff && !RemoveFeature(c, 0))"),
+    ("src/game/savegame.cpp", ROOM, "        save.games = (int)FindGadgetChecked(entries, \"GAMES\");\n        BuildDataPath(",
+     "        if (!ta_room_for_save()) {\n            ClearSelectedGadget(gadget);\n            return;\n        }\n"
+     "        save.games = (int)FindGadgetChecked(entries, \"GAMES\");\n        BuildDataPath("),
+    ("src/frontend/options.cpp", ROOM, "        PlaySoundByName(\"Options\", 0);\n        ShowSaveGameScreen();\n",
+     "        PlaySoundByName(\"Options\", 0);\n        if (!ta_room_for_save_screen()) {\n"
+     "            ClearSelectedGadget(gui);\n            return;\n        }\n        ShowSaveGameScreen();\n"),
+    ("src/frontend/options.cpp", ROOM, "    Layer* layer = LoadGuiLayer(&g_game->gui, \"ARMOPT.GUI\", 0x800);\n",
+     "    ta_room_for_menu();\n    Layer* layer = LoadGuiLayer(&g_game->gui, \"ARMOPT.GUI\", 0x800);\n"),
+    # Orders that the player adds with Shift, and builds that a factory gets.
+    ("src/orders/order_list.cpp", ROOM, "    AddOrder(MissionType(kind), remove, owner, (Unit*)id, (Vec3*)pos, param_6, param_7);\n",
+     "    if (remove && !ta_room_for_order())\n        return;\n"
+     "    AddOrder(MissionType(kind), remove, owner, (Unit*)id, (Vec3*)pos, param_6, param_7);\n"),
+    ("src/orders/order_list.cpp", ROOM, "        AddOrder(MissionType((unsigned char)kind), 1, owner, 0, 0, id, amount);\n",
+     "        if (ta_room_for_order())\n"
+     "            AddOrder(MissionType((unsigned char)kind), 1, owner, 0, 0, id, amount);\n"),
+    ("src/frontend/frontend.cpp", ROOM, "            surface = LoadBitmapByName(name, (int)buf);\n",
+     "            surface = ta_room_for_picture() ? LoadBitmapByName(name, (int)buf) : 0;\n"),
     # The badge has no address space to reserve: the block has one size.
     # A match takes 2.4 MB, 22.5 bytes per map cell, 1 KB per tile picture
     # and 5 KB per unit of it (ta_map_load.cpp).
-    ("src/state/block.h", LOW_MEMORY, "kSimBlockBytes = 32u << 20;", "kSimBlockBytes = 13u << 20;"),
+    ("src/state/block.h", LOW_MEMORY, "kSimBlockBytes = 32u << 20;", "kSimBlockBytes = 14u << 20;"),
     ("src/state/block.h", LOW_MEMORY, "kSimBlockCeilingBytes = 256u << 20;", "kSimBlockCeilingBytes = kSimBlockBytes;"),
-    ("src/game/match_setup.cpp", LOW_MEMORY, "must be at least 33554432", "must be at least 13631488"),
-    ("src/game/match_setup.cpp", LOW_MEMORY, "must be at most 268435456", "must be at most 13631488"),
+    ("src/game/match_setup.cpp", LOW_MEMORY, "must be at least 33554432", "must be at least 14680064"),
+    ("src/game/match_setup.cpp", LOW_MEMORY, "must be at most 268435456", "must be at most 14680064"),
     # Every tick a byte for each 4 map cells, 48 bytes a unit, 12 a shot.
     # The largest map that fits needs 140 KB.
     ("src/state/sim_radar.h", LOW_MEMORY, "SIM_RADAR_ARENA_BYTES = 512u << 10", "SIM_RADAR_ARENA_BYTES = 192u << 10"),
-    # Units per player, unless the settings say otherwise.
+    # Units per player at most. A skirmish gets what its map leaves room for,
+    # 100 or more (ta_skirmish_fits() in ta_map_load.cpp).
     ("src/game/game_state.cpp", LOW_MEMORY, "GetPreferenceInt((char *)g_unitLimitKey, 0xfa)",
-     "GetPreferenceInt((char *)g_unitLimitKey, 100)"),
+     "GetPreferenceInt((char *)g_unitLimitKey, 200)"),
+    # A saved game puts its own limit in the same field later.
+    ("src/game/game_state.cpp", LOW_MEMORY, "    g_game->maxUnits_37eec = (unsigned short)(limit);\n",
+     "    g_game->maxUnits_37eec = (unsigned short)(limit);\n    ta_unit_limit_wanted(limit);\n"),
     # The game draws a building at twice its size in this buffer and halves
     # it (Anti-Alias), so its pictures are at most 300x300. Without that step
     # the buffer takes 260 KB instead of 720 KB.
@@ -165,7 +222,7 @@ LOW_MEMORY_EDITS = (
      "        FreePictureCache();\n        LoadPictureCached(\"loadgame2bg\", 0, 0, 0);\n"),
     ("src/frontend/skirmish_menu.cpp", LOW_MEMORY,
      "        int n2 = g_game->playerCount;\n        int c2 = 0;\n",
-     "        if (!ta_map_fits(g_seams.mission->GetNameSlot(1))) {\n"
+     "        if (!ta_skirmish_fits(g_seams.mission->GetNameSlot(1))) {\n"
      "            OpenMessageBox(&g_game->gui, \"This map is too large for this device. Please choose a smaller map.\",\n"
      "                         0x1e0, 1, 1);\n"
      "            ClearSelectedGadget(menu);\n"
@@ -176,12 +233,20 @@ LOW_MEMORY_EDITS = (
 
 # (declarations, files that need them at their top)
 DECLARING = (
+    ("int __cdecl ta_room_for_unit(unsigned short);\nint __cdecl ta_room_for_wreck(void*);\n",
+     ("src/units/units.cpp", "src/map/features.cpp")),
+    ("int __cdecl ta_room_for_save(void);\n", ("src/game/savegame.cpp",)),
+    ("int __cdecl ta_room_for_picture(void);\n", ("src/frontend/frontend.cpp",)),
+    ("int __cdecl ta_room_for_save_screen(void);\nvoid __cdecl ta_room_for_menu(void);\n", ("src/frontend/options.cpp",)),
+    ("int __cdecl ta_room_for_order(void);\n", ("src/orders/order_list.cpp",)),
+    ("void __cdecl ta_unit_limit_wanted(int);\n", ("src/game/game_state.cpp",)),
     (DECLARE, ("src/scripts/scripts_apply.cpp", "src/units/unit_types.cpp", "src/units/units.cpp",
                "src/units/unit_targets.cpp", "src/ingame/info_panel.cpp", "src/ingame/selection.cpp")),
     (DECLARE_SCRIPTS, ("src/scripts/unit_script_alloc.cpp", "src/scripts/cob.cpp", "src/scripts/object_state.cpp",
                        "src/units/unit_types.cpp", "src/units/units.cpp")),
     (DECLARE_SOUNDS, ("src/sound/sound.cpp",)),
     (DECLARE_FEATURES, ("src/map/features.cpp",)),
+    (DECLARE_MATCH, ("src/game/main_loop.cpp", "src/frontend/frontend.cpp", "src/frontend/campaign_menu.cpp")),
     (DECLARE_MAPS, ("src/map/line_of_sight.cpp", "src/frontend/skirmish_menu.cpp")),
 )
 

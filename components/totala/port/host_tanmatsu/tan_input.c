@@ -26,10 +26,12 @@
  * G guard, L load, M move, O orders, P patrol, R repair, S stop, U unload,
  * V move orders, K cloak, X on or off, as the letters on the buttons say;
  * Shift with a click queues an order; Ctrl + A all units, Ctrl + C the
- * commander, Ctrl + Z units of the same kind, Ctrl + 1 to 9 make a squad,
+ * commander, Ctrl + S all units in view, Ctrl + Z units of the same kind,
+ * Ctrl + D self-destruct (again to stop it), Ctrl + 1 to 9 make a squad,
  * 1 to 9 build menu page and Alt + 1 to 9 the squad (or the other way round:
  * the option SwitchAlt); comma and full stop turn the build menu's pages;
- * N next unit, T follow the unit, H share, backquote damage bars, Enter chat,
+ * N next unit, T follow the unit, H share (network play only), backquote
+ * damage bars, Enter chat, Tab the game menu (a list in network play),
  * + and - game speed, Esc cancel, F1 unit information, F2 game menu, F3 last
  * reporter, F4 score, F5 to F8 go to a place, Ctrl + F5 to F8 remember it.
  *

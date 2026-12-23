@@ -28,6 +28,7 @@
 #include "../../btm/interfaces/host.h"
 
 #include "../host_audio/ta_mixer.h"
+#include "../host_audio/ta_music.h"
 #include "../ta_port.h"
 #include "ta_pres.h"
 
@@ -348,6 +349,7 @@ static void stats_log(unsigned period_ms)
 {
     static unsigned last_presents, last_calls, last_delivered, last_underruns;
     struct ta_mixer_stats mixer;
+    struct ta_music_stats music;
     unsigned presents = ta_frames_presents();
     unsigned calls = ta_frames_calls();
     unsigned delivered = ta_ev_delivered();
@@ -357,6 +359,10 @@ static void stats_log(unsigned period_ms)
     ta_log("pres: %.1f presents/s, %.1f frame calls/s, %u events, %u underruns, %d voices",
            (presents - last_presents) / seconds, (calls - last_calls) / seconds,
            delivered - last_delivered, mixer.underruns - last_underruns, mixer.active_voices);
+    if (ta_music_stats_get(&music) && music.track != 0) {
+        ta_log("music: track %d%s, %u ms ready, %u gaps; a piece of 26 ms takes %u us, longest %u us", music.track,
+               music.paused ? " (paused)" : "", music.buffered_ms, music.gaps, music.decode_us, music.longest_us);
+    }
     last_presents = presents;
     last_calls = calls;
     last_delivered = delivered;
@@ -476,6 +482,8 @@ void ta_service_start(void)
 
 void ta_service_stop(void)
 {
+    /* The music's thread reads files: it ends before the card and the sound device go. */
+    ta_music_shutdown();
     if (!g_thread_started) {
         return;
     }

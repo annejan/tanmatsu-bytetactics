@@ -30,7 +30,7 @@
  * one of the game's size; that is still before the game loads anything.
  */
 #ifndef TA_SIM_BLOCK_BYTES
-#define TA_SIM_BLOCK_BYTES (13u << 20)
+#define TA_SIM_BLOCK_BYTES (14u << 20)
 #endif
 
 #define GRAN 0x10000u

@@ -102,6 +102,63 @@ static inline __attribute__((always_inline)) void tan_convert_inline(uint16_t *p
     }
 }
 
+/*
+ * The same turn and colours for one strip of the panel: TAN_STRIP columns of
+ * the picture, from column x, over its whole height. The strip has
+ * TAN_STRIP rows of TAN_PANEL_WIDTH pixels, without gaps, so it is one block
+ * in the panel's memory and a DMA can put it there. Only for a picture as
+ * high as the panel is wide. x and the width are multiples of TAN_STRIP.
+ *
+ * All 16 pixels of a row of the picture are read together: a cache line of
+ * the picture is needed 4 times (64 bytes) and not 16 times.
+ */
+#define TAN_STRIP 16
+#define TAN_STRIP_PIXELS (TAN_STRIP * TAN_PANEL_WIDTH)
+#define TAN_STRIP_BYTES (TAN_STRIP_PIXELS * 2)
+
+static inline __attribute__((always_inline)) void tan_strip_four(uint16_t *d, uint32_t four, const uint16_t *colours)
+{
+    /* d is in the third of the four rows: the offsets then fit in one instruction. */
+    d[-2 * TAN_PANEL_WIDTH] = colours[four & 0xff];
+    d[-TAN_PANEL_WIDTH] = colours[(four >> 8) & 0xff];
+    d[0] = colours[(four >> 16) & 0xff];
+    d[TAN_PANEL_WIDTH] = colours[four >> 24];
+}
+
+static inline __attribute__((always_inline)) void tan_strip_inline(uint16_t *strip, const uint8_t *picture, int stride,
+                                                                   const uint16_t *colours, int x)
+{
+    typedef uint32_t __attribute__((may_alias)) word;
+    const uint8_t *s = picture + (size_t)(TAN_PANEL_WIDTH - 1) * (size_t)stride + x;
+    uint16_t *d0 = strip + 2 * TAN_PANEL_WIDTH;
+    uint16_t *d1 = strip + 6 * TAN_PANEL_WIDTH;
+    uint16_t *d2 = strip + 10 * TAN_PANEL_WIDTH;
+    uint16_t *d3 = strip + 14 * TAN_PANEL_WIDTH;
+    int left;
+
+    for (left = TAN_PANEL_WIDTH; left > 0; left--) {
+        const word *four = (const word *)(const void *)s;
+
+        tan_strip_four(d0++, four[0], colours);
+        tan_strip_four(d1++, four[1], colours);
+        tan_strip_four(d2++, four[2], colours);
+        tan_strip_four(d3++, four[3], colours);
+        s -= stride;
+    }
+}
+
+/* 1 when tan_strip_inline() can take the picture. The first row is even: the strip then starts on a cache line. */
+static inline int tan_place_strips(const struct tan_place *p)
+{
+    return tan_place_direct(p) && p->height == TAN_PANEL_WIDTH && p->width % TAN_STRIP == 0 && (p->row & 1) == 0;
+}
+
+/*
+ * A change of at most this many rows is not worth whole strips: the CPU
+ * writes those pixels into the panel's memory by itself.
+ */
+#define TAN_FEW_ROWS 96
+
 /* The whole picture, of any size: takes the nearest pixel. Slow, for sizes that the game is not offered. */
 static inline void tan_convert_any(uint16_t *panel, const uint8_t *picture, const struct tan_place *p,
                                    const uint16_t *colours)

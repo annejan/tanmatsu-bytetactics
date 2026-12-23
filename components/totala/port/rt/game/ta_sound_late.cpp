@@ -28,10 +28,14 @@
 #include "util/engine_services.h"
 
 void* __cdecl GameAlloc(unsigned int size);
-extern "C" int __cdecl ta_memory_low(void); // port/host_common/ta_sys.c
+extern "C" unsigned int __cdecl tacrt_heap_free(void); // crt/src/tacrt_alloc.c
 extern "C" int __cdecl host_sound_buffer_status(void* buffer);
 
 namespace {
+
+// What the models and scripts of later units, pictures and saved games may
+// still need. As much as ta_room.cpp keeps for one more unit.
+const unsigned int kHeapToKeep = 1536u << 10;
 
 struct Entry {
     Entry* next;
@@ -63,6 +67,12 @@ void FreeSilentSounds()
 
 }
 
+// Frees the sounds that do not play. They load again at their next play.
+void __cdecl ta_sound_free_silent(void)
+{
+    FreeSilentSounds();
+}
+
 void* __cdecl ta_sound_get(const char* path)
 {
     Entry* e = (Entry*)GameAlloc(sizeof(Entry) + strlen(path));
@@ -80,7 +90,7 @@ void** __cdecl ta_sound_use(void* handle)
     if (e == nullptr)
         return nullptr;
     if (!e->tried) {
-        if (ta_memory_low()) {
+        if (tacrt_heap_free() < kHeapToKeep) {
             FreeSilentSounds();
             return nullptr;
         }

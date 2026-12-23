@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Music: none. Every function answers as the Windows host does on a machine
+ * Music: none, for a build with TA_NO_MUSIC. ta_music.c is the player.
+ *
+ * Every function answers as the Windows host does on a machine
  * without a CD drive, where each MCI command fails. The game then keeps its
  * music device closed and plays no music.
- *
- * A player for music files can replace this file behind the same sixteen
- * functions. It reports the end of a play command with
- * ta_event_post(HOST_EVENT_MEDIA_NOTIFY, 1, 0) (ta_mixer.h).
  */
+#ifdef TA_NO_MUSIC
+
+#include "ta_music.h"
+
 #include "../../btm/interfaces/host.h"
 
 #include <stddef.h>
@@ -98,3 +100,21 @@ void host_music_close_cd_player(void *window)
     /* No window to close, so no wait either. */
     (void)window;
 }
+
+void ta_music_mix(short *stereo, int frames)
+{
+    (void)stereo;
+    (void)frames;
+}
+
+void ta_music_shutdown(void)
+{
+}
+
+int ta_music_stats_get(struct ta_music_stats *stats)
+{
+    (void)stats;
+    return 0;
+}
+
+#endif /* TA_NO_MUSIC */

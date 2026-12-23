@@ -19,10 +19,15 @@ An early version, first played on a Tanmatsu on 2026-12-23.
 - The menus, a skirmish on a small map and the sound effects work.
 - The picture is 640x480, in the middle of the screen. In that skirmish it
   ran at about 23 to 33 pictures a second.
-- Not there yet: music, movies, network play.
-- Not tested yet on the badge: the campaign, large battles, saved games.
-- Maps that are too large for the badge's memory are refused in the skirmish
-  menu. In the campaign such a map ends the app with a message.
+- Not there yet: movies, network play.
+- Not tested yet on the badge: music, the campaign, large battles, saved games.
+- In a skirmish each player can have 100 to 200 units: as many as the map
+  leaves memory for. In a very large battle the game can refuse to save, with
+  a message, or leave out orders that are queued with Shift. Save earlier.
+- Maps that are too large for the badge's memory are refused with a message.
+  All 50 missions of the two campaigns of the original game are small enough.
+  Of the 125 other missions, 8 are too large: five of The Core Contingency,
+  the Krogoth Encounter, and two of Battle Tactics.
 - The power button ends the app without saving the match.
 
 ## Game data
@@ -35,6 +40,10 @@ edition):
 ```
 *.hpi  *.ufo  *.ccx  *.gp3
 ```
+
+For music, also copy the folder `music` of the Steam edition, to
+`/totala/music`. The game plays the files `2.mp3` to `17.mp3` (about 80 MB).
+Without them it plays no music.
 
 The game writes its settings and saved games to the same folder.
 
@@ -55,7 +64,12 @@ A USB mouse is the best way to play. A USB keyboard works too.
 | Volume keys | speaker volume |
 | Power button | leave the app, without saving |
 
-The other keys are the game's own.
+The other keys are the game's own. The orders for the selected units: A
+attack, B build, C capture, D D-gun, E reclaim, F fire orders, G guard, K
+cloak, L load, M move, O orders, P patrol, R repair, S stop, U unload, V move
+orders, X on or off. Careful: Ctrl + D is self-destruct.
+
+A loaded game starts paused: press Pause (Fn + P).
 
 ## Build
 
@@ -63,25 +77,29 @@ There is no binary to download. The build needs the original `TotalA.exe`
 3.1c, from the Steam edition: it reads the places of some names from it. You
 also need:
 
-- ESP-IDF v6.0.2, with its RISC-V GCC
+- ESP-IDF v6.0.2, installed for the ESP32-P4 (this includes its RISC-V GCC)
 - clang and LLVM tools with a RISC-V target (tested with 23.1.8), and ninja
 - a GCC that can build 32-bit x86 programs (`-m32`), and the SDL2 headers
-- Python with `capstone` and `pefile`, in `host/build/venv`
+- Python 3 with `venv`; the steps below put `capstone` and `pefile` in
+  `host/build/venv`
+- about 1.5 GB for the source with its submodules
 
 ```
 git clone --recursive https://github.com/annejan/tanmatsu-bytetactics
 cd tanmatsu-bytetactics
 python3 -m venv host/build/venv
 host/build/venv/bin/pip install capstone pefile
-echo /path/to/esp-idf > .IDF_PATH
+echo /path/to/esp-idf > .IDF_PATH   # the folder that has export.sh
 export TA_EXE="/path/to/Total Annihilation/TotalA.exe"
 make build DEVICE=tanmatsu      # build/tanmatsu/application.bin
-make badgelink                  # get the badgelink tool, once
+# Get the badgelink tool, once. Its installer needs a command "python".
+PATH="$PWD/host/build/venv/bin:$PATH" make badgelink
 make install DEVICE=tanmatsu    # to the badge, over badgelink (2.4 MB)
 make run DEVICE=tanmatsu
 ```
 
-These steps have only been run on the author's Linux machine so far.
+The steps up to `make badgelink` were run in a fresh clone on 2026-12-23, on
+the author's Linux machine. No other machine has tried them.
 
 The app writes a log to `/sd/totala/log.txt`.
 
@@ -93,6 +111,10 @@ The same port also runs on Linux, for tests:
 tools/host/gen_build.py && ninja -C host/build/pc
 host/build/pc/totala
 ```
+
+This needs `TA_EXE` and `host/build/venv` as above, and the 32-bit SDL2 and
+zlib libraries. The program looks for the game in Steam's usual folder;
+`TA_DATA_DIR` names another one.
 
 ## How it works
 

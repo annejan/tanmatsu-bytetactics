@@ -21,6 +21,8 @@ extern "C" {
 #define TAN_GAME_CORE 0
 #define TAN_HELPER_CORE 1
 #define TAN_GAME_PRIORITY 5
+/* The game keeps large buffers on the stack in places. It lies in PSRAM. */
+#define TAN_GAME_STACK_SIZE (256 * 1024)
 
 /* Shows a message, waits for a key and goes to the launcher. */
 typedef void (*tan_fatal_fn)(const char *message);
@@ -68,6 +70,15 @@ void tan_video_quiet(void);
  */
 void tan_float_test(void);
 unsigned tan_float_fixed(void);
+
+/*
+ * tan_profile.c, in builds with a log: samples where the calling thread is,
+ * from a task on `core`, which must be the thread's own core. The second
+ * call stops that and writes TAN_DIR/profile.bin. It does nothing when there
+ * is no profile.
+ */
+void tan_profile_start(int core);
+void tan_profile_write(void);
 
 /* tan_file.c: bytes read from the card, microseconds spent on it, reads that the window answered. */
 void tan_file_stats(uint64_t *bytes, uint64_t *us, unsigned *from_card, unsigned *from_window);

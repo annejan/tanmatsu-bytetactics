@@ -10,6 +10,7 @@
  * are read from PSRAM, from start to end.
  */
 #include "../host_audio/ta_mixer.h"
+#include "../host_audio/ta_music.h"
 #include "../ta_port.h"
 
 #include "esp_err.h"
@@ -20,6 +21,8 @@ static int g_open;
 static void fill(int16_t *samples, int frames)
 {
     ta_mixer_render(samples, frames);
+    /* Decoded already, by a task of low priority. */
+    ta_music_mix(samples, frames);
 }
 
 int ta_audio_device_open(void)

@@ -34,6 +34,15 @@ STUB ?= 0
 ifeq ($(STUB), 1)
 VARIANT := $(VARIANT)-stub
 endif
+# CACHE=512: a 512 KB L2 cache in place of 256 KB, in a build folder of its
+# own. An experiment: it leaves little internal RAM (sdkconfigs/cache512).
+CACHE ?= 256
+ifeq ($(CACHE), 512)
+VARIANT := $(VARIANT)-cache512
+VARIANT_SDKCONFIG := $(VARIANT_SDKCONFIG);sdkconfigs/cache512
+else ifneq ($(CACHE), 256)
+$(error "CACHE is 256 (the default) or 512")
+endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)
 SDKCONFIG_DEFAULTS ?= sdkconfigs/general;sdkconfigs/$(DEVICE)$(VARIANT_SDKCONFIG)

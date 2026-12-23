@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /*
  * Stand-ins for what the other writers own, for the tests of the
- * presentation layer only: ta_log (SYS), ta_rt_exit (lead), host_time_ms and
- * host_sleep_ms (SYS).
+ * presentation layer only: ta_rt_exit (lead), and from SYS ta_log,
+ * host_time_ms, host_sleep_ms, ta_time_ms and ta_data_dir.
  */
 #include "../../../btm/interfaces/host.h"
 
@@ -72,7 +72,18 @@ void ta_rt_exit(int code)
     _exit(code);
 }
 
+/* No folder: the music player finds no disc. */
+const char *ta_data_dir(void)
+{
+    return "/nonexistent";
+}
+
 unsigned int host_time_ms(void)
+{
+    return now_ms();
+}
+
+unsigned ta_time_ms(void)
 {
     return now_ms();
 }

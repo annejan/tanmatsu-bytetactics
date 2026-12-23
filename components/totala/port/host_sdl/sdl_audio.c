@@ -5,6 +5,7 @@
  * thread and the mixer fills the block.
  */
 #include "../host_audio/ta_mixer.h"
+#include "../host_audio/ta_music.h"
 #include "../ta_port.h"
 #include "sdl_local.h"
 
@@ -17,6 +18,7 @@ static void fill(void *unused, Uint8 *stream, int bytes)
 {
     (void)unused;
     ta_mixer_render((short *)(void *)stream, bytes / 4);
+    ta_music_mix((short *)(void *)stream, bytes / 4);
 }
 
 static SDL_AudioDeviceID open_device(void)

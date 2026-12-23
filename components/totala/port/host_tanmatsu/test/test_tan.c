@@ -65,6 +65,47 @@ static void test_convert(int width, int height)
     free(picture);
 }
 
+/* The strips, put in their places as the DMA does, against tan_convert_inline(). */
+static void test_strips(int width)
+{
+    const int height = TAN_PANEL_WIDTH;
+    const size_t bytes = TAN_PANEL_HEIGHT * TAN_PANEL_WIDTH * 2;
+    struct tan_place p;
+    static uint16_t colours[256];
+    uint16_t *have = malloc(bytes);
+    uint16_t *want = malloc(bytes);
+    uint16_t *strip = malloc(TAN_STRIP_BYTES);
+    uint8_t *picture = aligned_alloc(128, (size_t)width * height);
+    int round, i, x;
+
+    tan_place_for(&p, width, height);
+    check(tan_place_strips(&p), "size goes in strips");
+    check((size_t)p.row * TAN_PANEL_WIDTH * 2 % 128 == 0 && TAN_STRIP_BYTES % 128 == 0, "a strip is whole cache lines");
+    for (round = 0; round < 20; round++) {
+        int x0 = round == 0 ? 0 : rand() % (width / TAN_STRIP) * TAN_STRIP;
+        int x1 = round == 0 ? width : x0 + (1 + rand() % ((width - x0) / TAN_STRIP)) * TAN_STRIP;
+
+        for (i = 0; i < 256; i++) {
+            colours[i] = (uint16_t)rand();
+        }
+        for (i = 0; i < width * height; i++) {
+            picture[i] = (uint8_t)rand();
+        }
+        memset(have, round, bytes);
+        memset(want, round, bytes);
+        tan_convert_inline(want, picture, &p, colours, x0, 0, x1, height);
+        for (x = x0; x < x1; x += TAN_STRIP) {
+            tan_strip_inline(strip, picture, width, colours, x);
+            memcpy(have + (size_t)(p.row + x) * TAN_PANEL_WIDTH, strip, TAN_STRIP_BYTES);
+        }
+        check(memcmp(have, want, bytes) == 0, "strips are the same as the other converter");
+    }
+    free(have);
+    free(want);
+    free(strip);
+    free(picture);
+}
+
 static void test_any(int width, int height)
 {
     struct tan_place p;
@@ -178,6 +219,8 @@ int main(void)
     test_float();
     test_convert(640, 480);
     test_convert(800, 480);
+    test_strips(640);
+    test_strips(800);
     test_any(800, 600);
     test_any(1024, 768);
     test_any(641, 479);

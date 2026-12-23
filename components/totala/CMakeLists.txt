@@ -54,6 +54,7 @@ idf_component_register(
     PRIV_REQUIRES
         badge-bsp
         esp_app_format
+        esp_driver_dma
         esp_driver_ppa
         esp_lcd
         esp_mm

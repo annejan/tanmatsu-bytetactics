@@ -19,7 +19,7 @@ cc="gcc -m32 -std=gnu11 -O2 -mstackrealign -Wall -Wextra -Werror -I/usr/include/
 # No 32-bit libSDL2.so link name on this machine: name the library file.
 sdl="-L/usr/lib -l:libSDL2-2.0.so.0"
 
-audio="ta_mixer ta_host_sound ta_music_none"
+audio="ta_mixer ta_host_sound ta_music ta_mp3"
 pres="ta_events ta_frames ta_service sdl_video sdl_input sdl_audio"
 objects=""
 for name in $audio; do
@@ -30,13 +30,15 @@ for name in $pres; do
     $cc -c "$port/host_sdl/$name.c" -o "$out/$name.o" || exit 1
     objects="$objects $out/$name.o"
 done
+# test_mixer.c wants the answers without a disc.
+$cc -DTA_NO_MUSIC -c "$port/host_audio/ta_music_none.c" -o "$out/ta_music_none.o" || exit 1
 echo "built: $audio $pres (no warnings)"
 
 failed=0
 "$here/check_symbols.sh" $objects || failed=1
 
 # port/host_audio must stand without SDL, for the badge.
-if nm -u "$out/ta_mixer.o" "$out/ta_host_sound.o" "$out/ta_music_none.o" | grep -q "SDL_"; then
+if nm -u "$out/ta_mixer.o" "$out/ta_host_sound.o" "$out/ta_music.o" "$out/ta_mp3.o" "$out/ta_music_none.o" | grep -q "SDL_"; then
     echo "port/host_audio uses SDL: FAILED"
     failed=1
 fi

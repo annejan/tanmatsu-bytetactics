@@ -40,9 +40,9 @@ _chkstk:
         movl    %esp, %ecx
         negl    %eax
         leal    8(%ecx,%eax), %esp      /* the caller's esp minus the size */
-        pushl   4(%ecx)                 /* the return address */
-        movl    (%ecx), %ecx
-        ret
+        movl    4(%ecx), %eax           /* the return address: a push here would */
+        movl    (%ecx), %ecx            /* overwrite the saved ecx when eax was 4 */
+        jmp     *%eax
         .size   _chkstk, . - _chkstk
 
         .section .note.GNU-stack,"",@progbits

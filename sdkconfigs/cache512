@@ -1,0 +1,20 @@
+# make build CACHE=512: a 512 KB L2 cache in place of 256 KB. An experiment.
+# In tanmatsu-dethrace it made the game 12 to 14% faster (its NOTES.md, 41),
+# on the badge. Not run in this port. It takes 256 KB of internal RAM.
+CONFIG_CACHE_L2_CACHE_512KB=y
+# CONFIG_CACHE_L2_CACHE_256KB is not set
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
+
+# Code that goes from internal RAM to flash, from tanmatsu-dethrace's file of
+# the same name (reasons there). Such code must be in internal RAM only while
+# the flash is written, and then only for interrupts that run at that time.
+# This app writes the flash only in nvs_flash_init(), before the BSP starts.
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+# CONFIG_ESP_PANIC_HANDLER_IRAM is not set
+# CONFIG_LIBC_LOCKS_PLACE_IN_IRAM is not set
+# CONFIG_I2C_MASTER_ISR_HANDLER_IN_IRAM is not set
+# CONFIG_PARLIO_TX_ISR_HANDLER_IN_IRAM is not set
+# CONFIG_PARLIO_RX_ISR_HANDLER_IN_IRAM is not set
+# CONFIG_SPI_SLAVE_ISR_IN_IRAM is not set
+# CONFIG_GDMA_ISR_HANDLER_IN_IRAM is not set
+# CONFIG_GDMA_CTRL_FUNC_IN_IRAM is not set
