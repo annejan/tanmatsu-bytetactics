@@ -27,8 +27,10 @@ int main(int argc, char **argv)
     for (int i = 0; ta_game_init_table[i] != NULL; i++)
         ta_game_init_table[i]();
 
-    /* The game writes into its command line. */
-    char *command_line = strdup(host_command_line());
+    /* WinMain's command line has no program name. The game writes into it. */
+    const char *whole = host_command_line();
+    const char *after = *whole == '"' ? strchr(whole + 1, '"') : strchr(whole, ' ');
+    char *command_line = strdup(after != NULL ? after + 1 + strspn(after + 1, " ") : "");
     ta_log("start: command line \"%s\"", command_line);
     int code = ta_game_entry(command_line);
     ta_log("the game returned %d", code);
