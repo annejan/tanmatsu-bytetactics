@@ -16,7 +16,8 @@ Environment: TA_EXE, the original TotalA.exe 3.1c (default: the Steam
 install). The link step reads the places of 23 assembly entry points from it.
 Nothing of it goes into the program.
 
-Run the generator again when a source file is added or removed.
+Run the generator again when a source file is added or removed, or when an
+edit in tools/host/overlay.py changes.
 """
 
 from __future__ import annotations
@@ -25,12 +26,15 @@ import csv
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TA = ROOT / "components/totala"
 FORK = TA / "btm"
 OUT = ROOT / "host/build/pc"
+# The sources that are compiled: the fork's with the port's edits (overlay.py).
+SRC = OUT / "fork"
 PYTHON = ROOT / "host/build/venv/bin/python"
 EXE = os.environ.get("TA_EXE", str(Path.home() / ".local/share/Steam/steamapps/common/Total Annihilation/TotalA.exe"))
 
@@ -40,8 +44,8 @@ GAME_COMMON = (
     "-fsigned-char -fshort-wchar -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks "
     "-ffp-contract=off -fno-stack-protector -ffunction-sections -fdata-sections -nostdinc -nostdinc++ "
     f"-isystem {TA}/libcxx5/include -isystem {TA}/crt/include "
-    f"-isystem {FORK}/lib/wasmloader -isystem {FORK}/third_party/wasmtime/include "
-    f"-I{FORK}/include -I{FORK}/link -I{FORK}/src -I{FORK}/lib/bitexact -I{FORK} -w")
+    f"-isystem {SRC}/lib/wasmloader -isystem {SRC}/third_party/wasmtime/include "
+    f"-I{SRC}/include -I{SRC}/link -I{SRC}/src -I{SRC}/lib/bitexact -I{SRC} -w")
 # -mrtd: __stdcall is the default calling convention, as with the fork's /Gz.
 GAME_CC = "-mno-sse -mrtd"
 # The fork compiles its bit-exact library for SSE2 and with the C convention.
@@ -50,7 +54,7 @@ CXX = f"-std=gnu++14 -fno-rtti -fno-exceptions -fno-sized-deallocation -Xclang -
 NATIVE = (
     "-m32 -std=gnu11 -O2 -g -fno-pie -mstackrealign -Wall -Wextra -D_GNU_SOURCE -D_REENTRANT "
     f"-I{TA}/port -I{TA}/port/host_common -I{TA}/port/host_audio -I{TA}/port/host_sdl -I{TA}/crt/src "
-    f"-iquote {FORK}/interfaces -iquote {FORK} -I/usr/include/SDL2")
+    f"-iquote {SRC}/interfaces -iquote {SRC} -I/usr/include/SDL2")
 LIBS = "-l:libSDL2-2.0.so.0 -lz -lm -lpthread -ldl"
 
 BITEXACT = ["sqrt", "ftol", "ext", "dd", "rand", "hypot", "acos", "strtof", "qsort", "shuffle", "fixed_trig",
@@ -75,6 +79,7 @@ def routed_sources() -> set[str]:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call([sys.executable, "-I", str(ROOT / "tools/host/overlay.py"), str(SRC)])
     sources = subprocess.check_output([str(ROOT / "tools/host/sources.sh")], text=True).split()
     routed = routed_sources()
     missing = routed - set(sources)
@@ -118,18 +123,18 @@ def main() -> None:
     for src in sources:
         obj = f"obj/{src}.o"
         game_objs.append((obj, src))
-        n.append(f"build {esc(obj)}: gamecxx {esc(FORK / src)}")
+        n.append(f"build {esc(obj)}: gamecxx {esc(SRC / src)}")
         if src in routed:
-            n.append(f"  extra = -include {FORK}/cmake/bitexact/route.h")
+            n.append(f"  extra = -include {SRC}/cmake/bitexact/route.h")
     n.append("")
 
     bx_objs = []
     for name in BITEXACT:
         bx_objs.append(f"bx/{name}.o")
-        n.append(f"build bx/{name}.o: gamec {esc(FORK / 'lib/bitexact' / (name + '.c'))}")
+        n.append(f"build bx/{name}.o: gamec {esc(SRC / 'lib/bitexact' / (name + '.c'))}")
     for name in ("trig", "sscanf"):
         bx_objs.append(f"bx/shim_{name}.o")
-        n.append(f"build bx/shim_{name}.o: gamec {esc(FORK / 'cmake/bitexact' / (name + '.c'))}")
+        n.append(f"build bx/shim_{name}.o: gamec {esc(SRC / 'cmake/bitexact' / (name + '.c'))}")
     n.append("build gen/bx_tables.c: tables")
     n.append("build bx/tables.o: gamec gen/bx_tables.c")
     bx_objs.append("bx/tables.o")

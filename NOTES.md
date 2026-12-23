@@ -210,6 +210,20 @@ Private port. Nothing is pushed or published until the human says so.
     arena of the fork, `sim_radar.h:6`), "UNIT MEMORY" 700,280 (250 units).
   - The map file itself: 3.5 MB, one block.
 
+- **Edits to the fork (2026-12-23):** `tools/host/overlay.py` copies the
+  fork's sources to `host/build/pc/fork` and applies exact find-and-replace
+  edits; the build compiles that copy. The submodule stays untouched.
+- **First saving: one copy of each feature model**
+  (`port/rt/game/ta_model_share.cpp`). Model loads at match start 677 to
+  553, 4,436 to 3,162 KB; live heap 29.86 to 28.60 MB. Checked: match,
+  surrender, menu, second match: 379 gets, 379 frees, 379 gets.
+- **Heap by kind, from the registration calls:** models 4.4 MB before
+  sharing (547 distinct files, 3.1 MB, of it 1.0 MB wrecks), scripts
+  1.3 MB, GAF picture files 5.8 MB in 38 blocks (largest 0.9 MB). The
+  pictures are now the largest group, so load at first use matters there
+  too.
+- `/tmp` has a user quota: test runs write to `host/build/runs`.
+
 - **If the code is too big (the human, 2026-12-23):** "we can load .so
   files from SD if game code too big" (as tanmatsu-scummvm does with its
   engine plugins). Loaded code sits in PSRAM, which is the scarcer
