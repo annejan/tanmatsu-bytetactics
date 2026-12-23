@@ -178,6 +178,25 @@ Private port. Nothing is pushed or published until the human says so.
   (cap 32) and one stream; effects are 11025 Hz 8-bit mono; music is CD
   tracks 2 to 17, as `music/N.mp3` in the Steam build.
 
+### First play on the PC (2026-12-23)
+
+- The PC build links and runs: main menu, skirmish setup, a skirmish on
+  Canal Crossing. Checked in headless screenshots: the commander walks, a
+  wind generator is built, the economy counts, fog of war follows. No human
+  has played it yet, and sound was not listened to.
+- ELF linkers read `@` in a symbol as a version and silently merge C++
+  overloads; `elf_link.py` turns `@` into `.` in every object.
+- RISC-V code, compile only, 195 of 197 files (no harness, no blit.cpp):
+  1,561,918 bytes at -O2, 1,356,251 at -Os. The app limit is 3200K.
+  `bx_sincos_table` adds 1,310,720 bytes of constants.
+- Memory in that skirmish at 13 s: game heap about 21 MB (29.8 MB live less
+  about 8 MB that only the PC build uses), of it about 13 MB files loaded
+  from the archives and 3.5 MB the map. Another mapping, probably the
+  simulation block, has 9.3 MB touched. With globals and framebuffers that
+  is roughly 35 MB against 28 MB on the badge: 7 MB or more must go. A
+  small map and few units; larger battles need more. Not yet broken down
+  by file. Tool: `tools/host/memtrace/`.
+
 ## The badge protocol
 
 Not used yet. Before the first badgelink command: `badge_claim` with
