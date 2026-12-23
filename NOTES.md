@@ -4,6 +4,14 @@ Private port. Nothing is pushed or published until the human says so.
 
 ## The human's answers
 
+- **Publishing (2026-12-23), the human's decision:** goes ahead on the
+  assumption "this is safe and you have to bring your own game data anyway
+  and pay for it", since no comparable project received complaints. So the
+  licence question no longer holds the port back. The app and the repository
+  hold no game data. The README says plainly that the game code is derived
+  from the original and has no licence. Each push, release and app
+  repository pull request still waits for the human's word.
+
 - 2026-12-23: asked whether TA3D or TA-Reborn would work. Both need a GPU:
   no. Route that fits: Byte Tactics, the matching decompilation of
   `TotalA.exe` 3.1.
