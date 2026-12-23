@@ -6,3 +6,4 @@ managed_components/
 badgelink/
 .IDF_PATH
 gamedata/
+__pycache__/

@@ -1,0 +1,15 @@
+map The Pass
+ticks 4000
+player0.controller ai
+player1.controller ai
+player2.controller ai
+player0.metal 5000
+player1.metal 5000
+player2.metal 5000
+player0.energy 5000
+player1.energy 5000
+player2.energy 5000
+start_positions random
+game_seed 7
+crt_seed 9
+difficulty 2

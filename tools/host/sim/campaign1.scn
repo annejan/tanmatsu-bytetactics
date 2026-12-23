@@ -1,0 +1,7 @@
+game_type 1
+campaign Arm Campaign
+map 1: A Hero Returns
+ticks 6000
+save 3000
+player0.controller human
+player1.controller ai

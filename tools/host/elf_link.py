@@ -365,10 +365,16 @@ def cmd_prep(args) -> None:
 
     # A reference by a plain C name that the native side defines under another name.
     infos = {path: adapter.read_object(str(path)) for path in objects}
+    defined_names = {name for info in infos.values() for name in info.defs}
     for info in infos.values():
         for name in info.refs:
             if name in actual and actual[name] != elf_name(name):
                 aliases.setdefault(name, name)
+            # The fork's test for data ("@@2", "@@3") also matches a repeated
+            # argument type: it leaves out ?BlitRectBlended@@Y..Rect@@2HPAE@Z.
+            m = re.match(r"\?(\w+)@@Y", name)
+            if m and name not in defined_names and name not in aliases and "_" + m.group(1) in actual:
+                aliases[name] = "_" + m.group(1)
 
     def target_of(name: str) -> str:
         seen = set()

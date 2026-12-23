@@ -13,7 +13,7 @@ objects' names as the fork's own link does.
 
 Targets: totala (default, the program), game (all game objects only).
 Environment: TA_EXE, the original TotalA.exe 3.1c (default: the Steam
-install). The link step reads the places of 23 assembly entry points from it.
+install). The link step reads the places of assembly entry points from it.
 Nothing of it goes into the program.
 TA_OUT, another build folder (then: ninja -C that folder).
 
@@ -149,7 +149,7 @@ def main() -> None:
     n.append("")
 
     native_objs = []
-    for folder in ("crt/src", "port/host_common", "port/host_audio", "port/host_sdl", "port/rt"):
+    for folder in ("crt/src", "port/host_common", "port/host_audio", "port/host_sdl", "port/render", "port/rt"):
         for src in sorted(list((TA / folder).glob("*.c")) + list((TA / folder).glob("*_i386.S"))):
             obj = f"native/{folder.replace('/', '_')}_{src.stem}.o"
             native_objs.append(obj)
