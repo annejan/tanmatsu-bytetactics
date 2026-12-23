@@ -47,6 +47,10 @@ static int g_screen_width;
 static int g_screen_height;
 static uint32_t g_colours[256];
 static int g_changed;
+#ifdef ESP_PLATFORM
+/* The changed part of the picture: the game's cursor thread presents its small rectangle 30 times a second. */
+static int g_part_x0, g_part_y0, g_part_x1, g_part_y1;
+#endif
 
 static int g_desktop_width = 1024;
 static int g_desktop_height = 768;
@@ -60,6 +64,50 @@ static int pitch_of(int width)
 
 /* ---- With g_lock held --------------------------------------------------- */
 
+/* Notes that a part of the picture changed. */
+static void part_changed(int x0, int y0, int x1, int y1)
+{
+#ifdef ESP_PLATFORM
+    if (!g_changed) {
+        g_part_x0 = x0;
+        g_part_y0 = y0;
+        g_part_x1 = x1;
+        g_part_y1 = y1;
+    } else {
+        g_part_x0 = x0 < g_part_x0 ? x0 : g_part_x0;
+        g_part_y0 = y0 < g_part_y0 ? y0 : g_part_y0;
+        g_part_x1 = x1 > g_part_x1 ? x1 : g_part_x1;
+        g_part_y1 = y1 > g_part_y1 ? y1 : g_part_y1;
+    }
+#else
+    (void)x0;
+    (void)y0;
+    (void)x1;
+    (void)y1;
+#endif
+    g_changed = 1;
+}
+
+static void all_changed(void)
+{
+    part_changed(0, 0, MAX_SIDE, MAX_SIDE);
+}
+
+/* Copies one row of a frame to the monitor. */
+static void row_show(int row, int x, const unsigned char *from, int count)
+{
+    unsigned char *to = g_screen + (size_t)row * (size_t)g_screen_width + x;
+
+#ifdef ESP_PLATFORM
+    /* The menus and the cursor thread present the same bytes again and again: those rows need no scan-out. */
+    if (memcmp(to, from, (size_t)count) == 0) {
+        return;
+    }
+    part_changed(x, row, x + count, row + 1);
+#endif
+    memcpy(to, from, (size_t)count);
+}
+
 static void screen_resize(int width, int height)
 {
     if (width != g_screen_width || height != g_screen_height || g_screen == NULL) {
@@ -71,7 +119,7 @@ static void screen_resize(int width, int height)
     if (g_screen != NULL) {
         memset(g_screen, 0, (size_t)width * (size_t)height);
     }
-    g_changed = 1;
+    all_changed();
 }
 
 /* Puts a whole frame on the monitor. */
@@ -90,9 +138,11 @@ static void screen_show(const unsigned char *frame, int width, int height)
         }
     }
     for (row = 0; row < height; row++) {
-        memcpy(g_screen + (size_t)row * (size_t)width, frame + (size_t)row * (size_t)pitch, (size_t)width);
+        row_show(row, 0, frame + (size_t)row * (size_t)pitch, width);
     }
+#ifndef ESP_PLATFORM
     g_changed = 1;
+#endif
 }
 
 /* The palette of the frame on the monitor: the full-screen display's while it is set up. */
@@ -114,7 +164,7 @@ static void colours_rebuild(void)
         g_colours[i] = p == NULL ? 0xff000000u
             : 0xff000000u | ((uint32_t)p[i * 4] << 16) | ((uint32_t)p[i * 4 + 1] << 8) | p[i * 4 + 2];
     }
-    g_changed = 1;
+    all_changed();
 }
 
 static void dd_free(void)
@@ -196,9 +246,20 @@ int ta_frames_changed(void)
 void ta_frames_touch(void)
 {
     pthread_mutex_lock(&g_lock);
-    g_changed = 1;
+    all_changed();
     pthread_mutex_unlock(&g_lock);
 }
+
+#ifdef ESP_PLATFORM
+void ta_frames_changed_part(int *x0, int *y0, int *x1, int *y1)
+{
+    /* The lock with `scan` clears g_changed only. */
+    *x0 = g_part_x0;
+    *y0 = g_part_y0;
+    *x1 = g_part_x1 < g_screen_width ? g_part_x1 : g_screen_width;
+    *y1 = g_part_y1 < g_screen_height ? g_part_y1 : g_screen_height;
+}
+#endif
 
 void ta_frames_set_desktop(int width, int height)
 {
@@ -327,18 +388,33 @@ int host_display_has_back_buffer(void)
 
 int host_display_mode_list(struct host_display_mode *modes, int max, int *count)
 {
+#ifdef ESP_PLATFORM
+    /* What the badge's panel holds: the size of the menus, and the whole panel. */
+    static const short sizes[][2] = { { 640, 480 }, { 800, 480 } };
+#else
     /* The sizes the game itself offers. The two large ones only on a desktop that holds them. */
-    static const short sizes[5][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1280, 1024 }, { 1600, 1200 } };
+    static const short sizes[][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1280, 1024 }, { 1600, 1200 } };
+#endif
     int n = 0;
     int i;
 
     if (count != NULL) {
         *count = 0;
     }
-    if (!g_dd_open || modes == NULL || count == NULL) {
+#ifdef ESP_PLATFORM
+    /* The panel's sizes also hold for the windowed frame. */
+    if (g_windowed == NULL && !g_dd_open) {
         return 0;
     }
-    for (i = 0; i < 5 && n < max; i++) {
+#else
+    if (!g_dd_open) {
+        return 0;
+    }
+#endif
+    if (modes == NULL || count == NULL) {
+        return 0;
+    }
+    for (i = 0; i < (int)(sizeof(sizes) / sizeof(sizes[0])) && n < max; i++) {
         if (i >= 3 && (sizes[i][0] > g_desktop_width || sizes[i][1] > g_desktop_height)) {
             continue;
         }
@@ -475,10 +551,11 @@ int host_frame_present_rect(int x, int y, int width, int height)
         int pitch = pitch_of(g_windowed_width);
 
         for (row = y; row < y1; row++) {
-            memcpy(g_screen + (size_t)row * (size_t)g_screen_width + x,
-                   g_windowed + (size_t)row * (size_t)pitch + x, (size_t)(x1 - x));
+            row_show(row, x, g_windowed + (size_t)row * (size_t)pitch + x, x1 - x);
         }
+#ifndef ESP_PLATFORM
         g_changed = 1;
+#endif
     }
     pthread_mutex_unlock(&g_lock);
     atomic_fetch_add(&g_calls, 1);

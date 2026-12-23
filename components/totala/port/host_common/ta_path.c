@@ -6,7 +6,8 @@
  * with "." and ".." resolved. The first part must be TA. The other parts are
  * looked up one by one below a root: first with the game's own spelling,
  * then by reading the folder and comparing without regard to letter case.
- * Nothing is cached, so a file made a moment ago is found.
+ * Nothing is cached, so a file made a moment ago is found (the badge build
+ * keeps one list of names: TA_PATH_ROOT_NAMES).
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -25,7 +26,25 @@
 
 /* Set to 0 where the host file system ignores letter case itself (FAT). */
 #ifndef TA_PATH_FOLD_SCAN
+#ifdef ESP_PLATFORM
+#define TA_PATH_FOLD_SCAN 0
+#else
 #define TA_PATH_FOLD_SCAN 1
+#endif
+#endif
+
+/*
+ * Set to 1 to keep the names in the game's folder in memory. The game asks
+ * for every file on disk before it looks in its archives, and nearly all of
+ * those files are in folders that are not there: such a question then costs
+ * no read of the card. Only used when the data root is the home root.
+ */
+#ifndef TA_PATH_ROOT_NAMES
+#ifdef ESP_PLATFORM
+#define TA_PATH_ROOT_NAMES 1
+#else
+#define TA_PATH_ROOT_NAMES 0
+#endif
 #endif
 
 #define PART_MAX 48     /* parts in one path */
@@ -262,6 +281,87 @@ static int gp_join(const struct gpath *gp, char *out, size_t size)
     return (int)len;
 }
 
+/* ---- the names in the game's folder ---- */
+
+#if TA_PATH_ROOT_NAMES
+static pthread_mutex_t g_names_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *g_names;               /* each name ends in a zero */
+static size_t g_names_len, g_names_cap;
+static int g_names_state;           /* 0 not read yet, 1 in use, -1 failed: every name may exist */
+
+static int names_has(const char *name)
+{
+    for (size_t at = 0; at < g_names_len; at += strlen(g_names + at) + 1)
+        if (name_eq(g_names + at, name))
+            return 1;
+    return 0;
+}
+
+static void names_add(const char *name)
+{
+    size_t n = strlen(name) + 1;
+
+    if (g_names_len + n > g_names_cap) {
+        size_t cap = g_names_cap * 2 + n + 1024;
+        char *grown = realloc(g_names, cap);
+
+        if (grown == NULL) {
+            g_names_state = -1;
+            return;
+        }
+        g_names = grown;
+        g_names_cap = cap;
+    }
+    memcpy(g_names + g_names_len, name, n);
+    g_names_len += n;
+}
+
+static void names_read(void)
+{
+    DIR *d = opendir(ta_home_dir());
+    struct dirent *e;
+
+    g_names_state = d != NULL ? 1 : -1;
+    if (d == NULL)
+        return;
+    while (g_names_state == 1 && (e = readdir(d)) != NULL)
+        names_add(e->d_name);
+    closedir(d);
+}
+
+/*
+ * 0 when the game's folder has no entry of this name. An entry that was
+ * removed still counts as there: then the file system answers.
+ */
+static int root_may_have(const char *name)
+{
+    int may;
+
+    if (!ta_roots_same())
+        return 1;
+    pthread_mutex_lock(&g_names_lock);
+    if (g_names_state == 0)
+        names_read();
+    may = g_names_state < 0 || names_has(name);
+    pthread_mutex_unlock(&g_names_lock);
+    return may;
+}
+
+/* An entry of this name may be made now. */
+static void root_will_have(const char *name)
+{
+    pthread_mutex_lock(&g_names_lock);
+    if (g_names_state == 0)
+        names_read();
+    if (g_names_state == 1 && !names_has(name))
+        names_add(name);
+    pthread_mutex_unlock(&g_names_lock);
+}
+#else
+#define root_may_have(name) 1
+#define root_will_have(name) ((void)0)
+#endif
+
 /* ---- host folders ---- */
 
 /* Finds name in a host folder without regard to letter case. */
@@ -340,6 +440,8 @@ static int locate(const struct gpath *gp, char *out, size_t size, struct stat *s
 {
     int roots = ta_roots_same() ? 1 : 2;
 
+    if (gp->n > 1 && !root_may_have(gp->part[1]))
+        return -1;
     for (int r = 0; r < roots; r++) {
         const char *root = r == 0 ? ta_home_dir() : ta_data_dir();
 
@@ -392,8 +494,11 @@ static int copy_file(const char *from, const char *to)
     close(in);
     if (out >= 0 && close(out) != 0)
         ok = 0;
-    if (ok && rename(tmp, to) != 0)
-        ok = 0;
+    if (ok && rename(tmp, to) != 0) {
+        /* Some file systems do not rename onto a file that exists. */
+        unlink(to);
+        ok = rename(tmp, to) == 0;
+    }
     if (!ok)
         unlink(tmp);
     return ok ? 0 : -1;
@@ -438,6 +543,7 @@ int ta_path_write(const char *game_path, char *out, size_t out_size, int copy_up
         return -1;
     strcpy(host, home);
     if (gp.n > 1) {
+        root_will_have(gp.part[1]);
         /* The folders above the last part: reuse what is there, make the rest. */
         parents = gp.n - 2;
         found = walk(host, sizeof host, gp.part + 1, parents, &st);

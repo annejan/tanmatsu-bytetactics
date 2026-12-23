@@ -11,6 +11,7 @@
 #include "../../btm/interfaces/host.h"
 
 #include "../host_audio/ta_mixer.h"
+#include "../host_common/ta_sys.h"
 #include "ta_pres.h"
 
 #include <pthread.h>
@@ -18,6 +19,19 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+/* ESP-IDF's pthread_self() stops the program on a task that pthread_create() did not make. */
+typedef TaskHandle_t thread_id;
+#define thread_self() xTaskGetCurrentTaskHandle()
+#define thread_same(a, b) ((a) == (b))
+#else
+typedef pthread_t thread_id;
+#define thread_self() pthread_self()
+#define thread_same(a, b) pthread_equal(a, b)
+#endif
 
 #define QUEUE_SIZE 256u
 
@@ -56,10 +70,10 @@ static int g_cursor_x = 320;
 static int g_cursor_y = 240;
 static int g_window_open;
 static int g_have_thread;
-static pthread_t g_thread;      /* the thread that opened the window */
+static thread_id g_thread;      /* the thread that opened the window */
 static int g_focus;
 static int g_quit;
-static pthread_t g_quit_thread;
+static thread_id g_quit_thread;
 static atomic_uint g_delivered;
 static struct {
     unsigned time;
@@ -172,7 +186,7 @@ static unsigned button_bits(void)
 void ta_ev_window_opened(int frame_width, int frame_height)
 {
     pthread_mutex_lock(&g_lock);
-    g_thread = pthread_self();
+    g_thread = thread_self();
     g_have_thread = 1;
     g_cursor_x = frame_width / 2;
     g_cursor_y = frame_height / 2;
@@ -180,7 +194,7 @@ void ta_ev_window_opened(int frame_width, int frame_height)
         g_window_open = 1;
         g_focus = 1;
         /* Windows activates a new window. The game draws nothing before this event. */
-        push(HOST_EVENT_FOCUS, 1, 0, 0, 0, 0, host_time_ms());
+        push(HOST_EVENT_FOCUS, 1, 0, 0, 0, 0, ta_time_ms());
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -191,7 +205,7 @@ void ta_ev_window_closed(void)
     if (g_window_open) {
         g_window_open = 0;
         g_focus = 0;
-        push(HOST_EVENT_DESTROY, 0, 0, 0, 0, 0, host_time_ms());
+        push(HOST_EVENT_DESTROY, 0, 0, 0, 0, 0, ta_time_ms());
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -218,7 +232,7 @@ void ta_ev_key(unsigned vk, unsigned side, int down)
         type = sys ? HOST_EVENT_SYS_KEY_UP : HOST_EVENT_KEY_UP;
     }
     set_key(side != 0 ? side : vk, down);
-    push(type, vk, 0, 0, 0, 0, host_time_ms());
+    push(type, vk, 0, 0, 0, 0, ta_time_ms());
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -228,13 +242,13 @@ void ta_ev_char(unsigned ch)
         return;
     }
     pthread_mutex_lock(&g_lock);
-    push(HOST_EVENT_CHAR, ch, 0, 0, 0, 0, host_time_ms());
+    push(HOST_EVENT_CHAR, ch, 0, 0, 0, 0, ta_time_ms());
     pthread_mutex_unlock(&g_lock);
 }
 
 void ta_ev_mouse_move(int x, int y)
 {
-    unsigned time = host_time_ms();
+    unsigned time = ta_time_ms();
 
     pthread_mutex_lock(&g_lock);
     g_cursor_x = x;
@@ -253,7 +267,7 @@ void ta_ev_mouse_button(int button, int down, int x, int y)
     static const unsigned short down_type[3] = { HOST_EVENT_LBUTTON_DOWN, HOST_EVENT_RBUTTON_DOWN, HOST_EVENT_MBUTTON_DOWN };
     static const unsigned short up_type[3] = { HOST_EVENT_LBUTTON_UP, HOST_EVENT_RBUTTON_UP, HOST_EVENT_MBUTTON_UP };
     static const unsigned short double_type[3] = { HOST_EVENT_LBUTTON_DOUBLE, HOST_EVENT_RBUTTON_DOUBLE, HOST_EVENT_MBUTTON_DOWN };
-    unsigned time = host_time_ms();
+    unsigned time = ta_time_ms();
     unsigned type;
     int i;
 
@@ -289,7 +303,7 @@ void ta_ev_mouse_button(int button, int down, int x, int y)
 void ta_ev_wheel(int distance)
 {
     pthread_mutex_lock(&g_lock);
-    push(HOST_EVENT_WHEEL, (unsigned)distance, 0, g_cursor_x, g_cursor_y, button_bits(), host_time_ms());
+    push(HOST_EVENT_WHEEL, (unsigned)distance, 0, g_cursor_x, g_cursor_y, button_bits(), ta_time_ms());
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -316,7 +330,7 @@ void ta_ev_focus(int gained)
             }
             g_count--;
         } else {
-            push(HOST_EVENT_FOCUS, (unsigned)g_focus, 0, 0, 0, 0, host_time_ms());
+            push(HOST_EVENT_FOCUS, (unsigned)g_focus, 0, 0, 0, 0, ta_time_ms());
         }
     }
     pthread_mutex_unlock(&g_lock);
@@ -325,7 +339,7 @@ void ta_ev_focus(int gained)
 void ta_ev_push(unsigned type, unsigned a, unsigned b)
 {
     pthread_mutex_lock(&g_lock);
-    push(type, a, b, 0, 0, 0, host_time_ms());
+    push(type, a, b, 0, 0, 0, ta_time_ms());
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -414,7 +428,7 @@ void ta_ev_flush_posted(void)
 
         g_posted_head = (g_posted_head + 1) % QUEUE_SIZE;
         g_posted_count--;
-        push(p.type, p.a, p.b, 0, 0, 0, host_time_ms());
+        push(p.type, p.a, p.b, 0, 0, 0, ta_time_ms());
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -424,7 +438,7 @@ int ta_ev_take_quit(void)
     int quit = 0;
 
     pthread_mutex_lock(&g_lock);
-    if (g_quit && pthread_equal(pthread_self(), g_quit_thread)) {
+    if (g_quit && thread_same(thread_self(), g_quit_thread)) {
         g_quit = 0;
         quit = 1;
     }
@@ -512,7 +526,7 @@ void host_post_quit(void)
 {
     pthread_mutex_lock(&g_lock);
     g_quit = 1;
-    g_quit_thread = pthread_self();
+    g_quit_thread = thread_self();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -522,7 +536,7 @@ int host_event_next(struct host_event *event)
 
     pthread_mutex_lock(&g_lock);
     /* Only the thread that opened the window has a queue, as on Windows. */
-    if (event != NULL && g_have_thread && pthread_equal(pthread_self(), g_thread) && g_count != 0) {
+    if (event != NULL && g_have_thread && thread_same(thread_self(), g_thread) && g_count != 0) {
         *event = g_queue[g_head];
         g_head = (g_head + 1) % QUEUE_SIZE;
         g_count--;
@@ -547,7 +561,7 @@ void host_inject_event(const struct host_event *event)
     if (!known_type(type)) {
         return;
     }
-    time = event->time_ms != 0 ? event->time_ms : host_time_ms();
+    time = event->time_ms != 0 ? event->time_ms : ta_time_ms();
     pthread_mutex_lock(&g_lock);
     switch (type) {
     case HOST_EVENT_KEY_DOWN:

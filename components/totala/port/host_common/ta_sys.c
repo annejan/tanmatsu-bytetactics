@@ -19,6 +19,26 @@
 #include "ta_port.h"
 #include "ta_path.h"
 #include "ta_sys.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#endif
+
+/* The memory that the game is told about, when TA_MEM_MB does not say. */
+#ifndef TA_MEM_MB_DEFAULT
+#ifdef ESP_PLATFORM
+#define TA_MEM_MB_DEFAULT 15
+#else
+#define TA_MEM_MB_DEFAULT 32
+#endif
+#endif
+
+/* 1 when ta_log() writes a file of its own, <home root>/ta.log. */
+#ifdef ESP_PLATFORM
+#define TA_OWN_LOG 0
+#else
+#define TA_OWN_LOG 1
+#endif
 
 /* What the game sees as its own program file. */
 #define TA_EXE_PATH "C:\\TA\\TotalA.exe"
@@ -150,6 +170,33 @@ int ta_log_fd(void)
     return g_log_fd;
 }
 
+#ifdef ESP_PLATFORM
+/*
+ * To the log on the card (tpk_sdlog, started in main/main.c). It cuts a line
+ * at 256 bytes, so a longer text becomes several lines.
+ */
+void ta_log(const char *fmt, ...)
+{
+    char line[1024];
+    int len;
+    va_list ap;
+
+    va_start(ap, fmt);
+    len = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (len < 0)
+        return;
+    if (len > (int)sizeof line - 1)
+        len = (int)sizeof line - 1;
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+        len--;
+    for (int i = 0; i < len; i++)
+        if (line[i] == '\n' || line[i] == '\r')
+            line[i] = ' ';
+    for (int at = 0; at < len; at += 200)
+        ESP_LOGI("ta", "%.*s", len - at < 200 ? len - at : 200, line + at);
+}
+#else
 static void write_all(int fd, const char *text, size_t len)
 {
     while (len > 0) {
@@ -190,6 +237,7 @@ void ta_log(const char *fmt, ...)
     if (g_log_fd >= 0)
         write_all(g_log_fd, line, (size_t)len);
 }
+#endif
 
 /* Each piece of text between line ends is one log line. */
 void host_log(const char *text)
@@ -276,8 +324,12 @@ void ta_sys_init(int argc, char **argv)
     ta_time_init();
     pthread_once(&g_roots_once, roots_init);
 
+#ifdef ESP_PLATFORM
+    (void)path;
+#else
     snprintf(path, sizeof path, "%s/ta.log", g_home_dir);
     g_log_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+#endif
 
     build_cmdline(argc, argv);
     v = getenv("TA_MOVIES");
@@ -285,9 +337,24 @@ void ta_sys_init(int argc, char **argv)
 
     ta_log("sys: data root %s%s", g_data_dir,
            stat(g_data_dir, &st) != 0 ? " (MISSING)" : g_roots_same ? " (also the home root)" : "");
-    ta_log("sys: home root %s%s", g_home_dir, g_log_fd < 0 ? " (cannot write ta.log)" : "");
+    ta_log("sys: home root %s%s", g_home_dir, TA_OWN_LOG && g_log_fd < 0 ? " (cannot write ta.log)" : "");
     ta_log("sys: command line \"%s\"", g_cmdline);
 }
+
+#ifdef ESP_PLATFORM
+/* What models and scripts of later units, pictures and saved games may still need. */
+#define HEAP_KEEP_BYTES (1536u << 10)
+
+int ta_memory_low(void)
+{
+    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) < HEAP_KEEP_BYTES;
+}
+#else
+int ta_memory_low(void)
+{
+    return 0;
+}
+#endif
 
 void ta_sys_shutdown(void)
 {
@@ -421,7 +488,7 @@ void host_memory_status(struct host_memory *status)
     unsigned long mb = v != NULL ? strtoul(v, NULL, 10) : 0;
 
     if (mb == 0)
-        mb = 32;
+        mb = TA_MEM_MB_DEFAULT;
     if (mb > 2047)
         mb = 2047;      /* the game reads the total as a signed int */
     status->total = (unsigned int)mb << 20;

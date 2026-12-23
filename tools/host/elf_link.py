@@ -23,6 +23,12 @@ loads the fork's tool as a module, gives it ELF objects through an adapter
 Usage:
   elf_link.py extra-data --fork DIR --objects LIST --out FILE.cpp
   elf_link.py prep --fork DIR --objects LIST --natives FILE --out DIR [--exe TotalA.exe]
+  elf_link.py library --objects RSP --natives FILE --gcc GCC --out FILE.a OBJECT...
+
+library is for the badge: it joins the objects that prep listed and the given
+ones to one relocatable object without dead code, names its zeroed data
+.ext_ram.bss* (ESP-IDF puts that in PSRAM), aligns its data to 4 bytes at
+least and packs it as a static library.
 
 LIST: one object per line in link order, "<object path><TAB><source path
 relative to the fork, or empty for generated code>".
@@ -43,7 +49,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from elfobj import (SHN_ABS, SHT_SYMTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_NOTYPE, STT_OBJECT, STT_SECTION,  # noqa: E402
+from elfobj import (EM_RISCV, SHF_MERGE, SHN_ABS, SHT_NOBITS, SHT_SYMTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_NOTYPE, STT_OBJECT, STT_SECTION,  # noqa: E402
                     Adapter, ElfObject, coff_name, elf_name)
 
 INIT_SECTIONS = (".init_array", ".ctors", ".CRT$XC")
@@ -194,8 +200,8 @@ def plan_initialisers(fork, adapter, objects, source):
                 continue
             for reloc in sorted(elf.relocs.get(sec.index, []), key=lambda r: r.offset):
                 sym = elf.symbols[reloc.sym]
-                if sym.type == STT_SECTION:
-                    inside = [s for s in elf.symbols[1:] if s.shndx == sym.shndx and s.value == reloc.addend
+                if sym.type == STT_SECTION or sym.name.startswith(".L"):
+                    inside = [s for s in elf.symbols[1:] if s.shndx == sym.shndx and s.value == reloc.addend + (0 if sym.type == STT_SECTION else sym.value)
                               and s.type in (STT_FUNC, STT_NOTYPE) and s.name and not s.name.startswith(".")]
                     funcs = [s for s in inside if s.type == STT_FUNC] or inside
                     if not funcs:
@@ -222,7 +228,8 @@ def choose_pieces(fork, adapter, objects, source, symbols) -> int:
         elf = adapter.elf(path)
         owners = defaultdict(int)
         for sym in elf.symbols[1:]:
-            if sym.defined and sym.shndx < SHN_ABS and sym.type != STT_SECTION and sym.name:
+            if sym.defined and sym.shndx < SHN_ABS and sym.type != STT_SECTION and sym.name \
+                    and not sym.name.startswith(".L"):
                 owners[sym.shndx] += 1
         for sym in elf.symbols[1:]:
             if not (sym.is_global and sym.defined and sym.shndx < SHN_ABS) or sym.value or owners[sym.shndx] != 1:
@@ -325,6 +332,107 @@ def bind_library_members(adapter, objects, aliases) -> int:
     return bound
 
 
+CONVENTION = re.compile(r"\b__(?:cdecl|stdcall|thiscall|fastcall|vectorcall) ?")
+
+
+def without_convention(names: list[str], undname: str = "llvm-undname") -> dict[str, str]:
+    """Mangled C++ name -> its declaration without calling conventions."""
+    names = sorted({n for n in names if n.startswith("?")})
+    text = subprocess.run([undname], input="".join(f"{n}\n" for n in names), capture_output=True, text=True).stdout
+    out = {}
+    for block in text.split("\n\n"):
+        lines = block.strip().split("\n")
+        if len(lines) >= 2 and not lines[1].startswith("error"):
+            out[lines[0]] = CONVENTION.sub("", lines[1])
+    return out
+
+
+def one_convention(fork, adapter, objects, annotated):
+    """RISC-V has one calling convention, so clang writes __cdecl (`A`) into
+    every mangled name, where the fork's tables have x86's __stdcall (`G`)
+    and __thiscall (`E`). Give the fork's tool those tables with the names
+    that the objects have. Two names that differ in nothing else become one."""
+    here = defaultdict(set)
+    names = {name for path in objects for name in adapter.read_object(str(path)).defs}
+    for name, text in without_convention(sorted(names)).items():
+        here[text].add(name)
+    wanted = fork.wanted_initialisers()
+    tables = [n for _, n in annotated.values()] + [n for names in wanted.values() for n in names]
+    text_of = without_convention(tables)
+
+    def ours(name: str) -> str:
+        found = here.get(text_of.get(name, ""), ())
+        return next(iter(found)) if len(found) == 1 else name
+
+    changed = {src: [ours(n) for n in names] for src, names in wanted.items()}
+    fork.wanted_initialisers = lambda: changed
+    # Overloads are told apart by the bytes the callee pops. A method's name
+    # reads as __thiscall for that, a static one's as __stdcall.
+    popped = fork.stub_cleanup_bytes
+
+    def bytes_of(name: str):
+        x86 = re.sub(r"@@([ABEFIJMNQRUV])([A-D])A", r"@@\1\2E", name, count=1)
+        if x86 == name:
+            x86 = re.sub(r"@@([CDKLST])A", r"@@\1G", name, count=1)
+        return popped(x86)
+    fork.stub_cleanup_bytes = bytes_of
+    return {addr: (file, ours(name)) for addr, (file, name) in annotated.items()}
+
+
+def cmd_library(args) -> None:
+    objects = args.objects.read_text().split() + args.object
+    out = args.out
+    work = out.with_suffix(".o")
+    joined = out.with_suffix(".joined.o")
+    response = out.with_suffix(".rsp")
+    response.write_text("\n".join(objects) + "\n")
+    # GNU ld for the join: it resolves the COMDAT groups and drops what the
+    # two entry points do not reach, and it is the linker ESP-IDF uses.
+    subprocess.run([args.gcc, "-march=rv32imafc_zicsr_zifencei", "-mabi=ilp32f", "-nostdlib", "-r",
+                    "-Wl,--gc-sections", "-Wl,-u,ta_game_entry", "-Wl,-u,ta_game_init_table",
+                    "-Wl,-e,ta_game_entry", "-Wl,--force-group-allocation", f"-Wl,-Map={out}.map",
+                    f"@{response}", "-o", str(joined)], check=True)
+    elf = ElfObject.read(joined)
+    options = []
+    for name in sorted({s.name for s in elf.sections if s.type == SHT_NOBITS and s.size}):
+        if name.startswith((".bss", ".sbss")):
+            options.append(f"--rename-section={name}=.ext_ram.bss{name[name.index('bss') + 3:]}")
+        else:
+            raise SystemExit(f"elf_link: zeroed section {name} has no place on the badge")
+    options_file = out.with_suffix(".objcopy")
+    options_file.write_text("\n".join(options + [str(joined), str(work)]) + "\n")
+    subprocess.run([args.objcopy, f"@{options_file}"], check=True)
+    joined.unlink()
+
+    elf = ElfObject.read(work)
+    # A packed structure has an alignment of 1. The original program had its
+    # globals on addresses that are a multiple of 4; so has the badge.
+    raised = [s for s in elf.sections
+              if s.flags & 2 and not s.flags & (4 | SHF_MERGE) and s.size >= 4 and elf.align_at_least(s, 4)]
+    work.write_bytes(elf.data)
+    sizes = defaultdict(int)
+    for sec in elf.sections:
+        if not sec.flags & 2:
+            continue
+        kind = "code" if sec.flags & 4 else "constants" if not sec.flags & 1 else sec.name.split(".")[1]
+        if kind == "ext_ram" and sec.type != SHT_NOBITS:
+            raise SystemExit(f"elf_link: {sec.name} is no longer zeroed data")
+        sizes[kind] += sec.size
+    # A name that only dropped code asked for stays in the symbol table.
+    used = {r.sym for sec in elf.sections if sec.flags & 2 for r in elf.relocs.get(sec.index, ())}
+    needs = sorted({s.name for s in elf.symbols[1:] if not s.defined and s.name and s.index in used})
+    have = set(args.natives.read_text().split())
+    (out.parent / "needs.txt").write_text("".join(f"{n}\n" for n in needs))
+    missing = [n for n in needs if n not in have]
+    if missing:
+        raise SystemExit("elf_link: names that neither the native side, the C library nor libgcc has: "
+                         + " ".join(missing))
+    out.unlink(missing_ok=True)
+    subprocess.run(["llvm-ar", "rcs", str(out), str(work)], check=True)
+    say(f"{out.name}: " + ", ".join(f"{kind} {size:,}" for kind, size in sorted(sizes.items()))
+        + f" bytes; {len(raised)} data sections aligned to 4; needs {len(needs)} outside names (needs.txt)")
+
+
 def cmd_prep(args) -> None:
     fork, sources, adapter = load_fork(args.fork)
     exe = Path(args.exe) if args.exe else None
@@ -343,6 +451,8 @@ def cmd_prep(args) -> None:
 
     symbols, _, annotated = fork.load_known()
     fork.alias_names(symbols)
+    if adapter.elf(objects[0]).machine == EM_RISCV:
+        annotated = one_convention(fork, adapter, objects, annotated)
 
     statics = promote_statics(fork, sources, adapter, objects, symbols)
     extents = fork.data_extents(objects, symbols)
@@ -479,6 +589,14 @@ def main() -> None:
         p.add_argument("--natives", type=Path, default=None)
         p.add_argument("--objcopy", default="llvm-objcopy")
         p.set_defaults(func=func)
+    p = sub.add_parser("library")
+    p.add_argument("object", nargs="*")
+    p.add_argument("--objects", type=Path, required=True)
+    p.add_argument("--natives", type=Path, required=True)
+    p.add_argument("--gcc", required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--objcopy", default="llvm-objcopy")
+    p.set_defaults(func=cmd_library)
     args = ap.parse_args()
     args.func(args)
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Write host/build/pc/build.ninja: the PC build of the port.
+"""Write the build.ninja of the PC build, or of the game library for the badge.
 
   tools/host/gen_build.py && ninja -C host/build/pc
+  TA_TARGET=badge tools/host/gen_build.py && ninja -C build/ta_game
 
 The build has two sides (components/totala/port/ta_port.h). The game side
 (the fork's sources, its bit-exact maths library, the port's game-side
@@ -11,10 +12,21 @@ objects. The native side (C runtime, host layer, start-up) is compiled by
 gcc. Between compiling and linking, tools/host/elf_link.py repairs the game
 objects' names as the fork's own link does.
 
-Targets: totala (default, the program), game (all game objects only).
-Environment: TA_EXE, the original TotalA.exe 3.1c (default: the Steam
+Targets: totala (default, the program), game (all game objects only). On the
+badge: libta_game.a (default), one relocatable object with the whole game
+side. Its only entry points are ta_game_entry and ta_game_init_table; what
+neither of them reaches is left out. It needs the native side (host_*,
+tacrt_*, ta_*), the C library and libgcc: needs.txt lists the names.
+Environment: TA_TARGET, "pc" (default) or "badge".
+TA_BADGE, "1" gives the PC build the badge's memory sizes too (overlay.py).
+TA_HARNESS, "0" builds without the fork's test harness (src/harness), "1"
+with it. Default: 1 on the PC, 0 on the badge, where it does not fit.
+TA_OPT, the badge's optimisation outside the folders in HOT (default -O2).
+ TA_EXE, the original TotalA.exe 3.1c (default: the Steam
 install). The link step reads the places of assembly entry points from it.
 Nothing of it goes into the program.
+RISCV_GCC, the badge's C compiler (default: the newest under
+~/.espressif/tools/riscv32-esp-elf). It links the object; clang compiles it.
 TA_OUT, another build folder (then: ninja -C that folder).
 
 Run the generator again when a source file is added or removed, or when an
@@ -33,7 +45,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TA = ROOT / "components/totala"
 FORK = TA / "btm"
-OUT = Path(os.environ.get("TA_OUT", ROOT / "host/build/pc")).resolve()
+BADGE = os.environ.get("TA_TARGET", "pc") == "badge"
+HARNESS = os.environ.get("TA_HARNESS", "0" if BADGE else "1") != "0"
+OUT = Path(os.environ.get("TA_OUT", ROOT / ("build/ta_game" if BADGE else "host/build/pc"))).resolve()
 # The sources that are compiled: the fork's with the port's edits (overlay.py).
 SRC = OUT / "fork"
 PYTHON = ROOT / "host/build/venv/bin/python"
@@ -58,6 +72,18 @@ NATIVE = (
     f"-iquote {SRC}/interfaces -iquote {SRC} -I/usr/include/SDL2")
 LIBS = "-l:libSDL2-2.0.so.0 -lz -lm -lpthread -ldl"
 
+# The badge. The CPU loads and stores misaligned words and floats in hardware:
+# ESP-IDF compiles its own C code for the ESP32-P4 that way (-mtune=esp-base,
+# components/soc/project_include.cmake), and tanmatsu-dosbox measured it. The
+# game's packed structures need it. Small data goes to the ordinary sections:
+# ESP-IDF puts the small ones in internal memory.
+RV_TARGET = "--target=riscv32-unknown-windows-msvc-elf"
+RV_CC = ("-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-strict-align -msmall-data-limit=0 -D_MSC_VER=1100 "
+         "-fno-pic -fno-addrsig -mllvm -enable-global-merge=false")
+OPT = os.environ.get("TA_OPT", "-O2")
+HOT = ("src/graphics/", "src/movement/", "src/ai/", "src/map/", "src/weapons/", "src/units/", "src/scripts/",
+       "src/orders/", "src/state/")
+
 BITEXACT = ["sqrt", "ftol", "ext", "dd", "rand", "hypot", "acos", "strtof", "qsort", "shuffle", "fixed_trig",
             "explosions"]
 ROUTED = re.compile(r"^0x[0-9a-f]+,[^,]+,(fsqrt|rand|srand|_hypot|_CIacos|sscanf|atof),[a-z]+,([^,]+),game,")
@@ -65,6 +91,16 @@ ROUTED = re.compile(r"^0x[0-9a-f]+,[^,]+,(fsqrt|rand|srand|_hypot|_CIacos|sscanf
 
 def esc(path) -> str:
     return str(path).replace("$", "$$").replace(":", "$:").replace(" ", "$ ")
+
+
+def riscv_gcc() -> str:
+    given = os.environ.get("RISCV_GCC")
+    if given:
+        return given
+    found = sorted(Path.home().glob(".espressif/tools/riscv32-esp-elf/*/riscv32-esp-elf/bin/riscv32-esp-elf-gcc"))
+    if not found:
+        raise SystemExit("gen_build: no riscv32-esp-elf-gcc under ~/.espressif/tools; set RISCV_GCC")
+    return str(found[-1])
 
 
 def routed_sources() -> set[str]:
@@ -80,15 +116,20 @@ def routed_sources() -> set[str]:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    subprocess.check_call([sys.executable, "-I", str(ROOT / "tools/host/overlay.py"), str(SRC)])
-    sources = subprocess.check_output([str(ROOT / "tools/host/sources.sh")], text=True).split()
+    # The badge always gets the sizes for its memory (LOW_MEMORY_EDITS).
+    subprocess.check_call([sys.executable, "-I", str(ROOT / "tools/host/overlay.py"), str(SRC)],
+                          env=dict(os.environ, TA_BADGE="1") if BADGE else None)
+    sources = subprocess.check_output([str(ROOT / "tools/host/sources.sh")], text=True,
+                                      env=dict(os.environ, TA_HARNESS="1" if HARNESS else "0")).split()
     routed = routed_sources()
     missing = routed - set(sources)
     if missing:
         raise SystemExit(f"gen_build: routed sources not in the build: {sorted(missing)}")
 
+    names_files = f"{ROOT}/tools/host/libc_names.txt" + (f" {ROOT}/tools/host/riscv_names.txt" if BADGE else "")
     n = ["# Generated by tools/host/gen_build.py. Do not edit.", "ninja_required_version = 1.10", "",
-         f"target = {TARGET}", f"game = {GAME_COMMON}", f"gamecc = {GAME_CC}", f"bxcc = {BITEXACT_CC}",
+         f"target = {RV_TARGET if BADGE else TARGET}", f"game = {GAME_COMMON}",
+         f"gamecc = {RV_CC if BADGE else GAME_CC}", f"bxcc = {RV_CC if BADGE else BITEXACT_CC}",
          f"cxx = {CXX}", f"native = {NATIVE}", f"libs = {LIBS}", f"python = {PYTHON}",
          f"fork = {FORK}", f"exe = {EXE}", "",
          "rule gamecxx",
@@ -98,7 +139,7 @@ def main() -> None:
          "  command = clang $target $bxcc $game -MD -MF $out.d -c $in -o $out",
          "  depfile = $out.d", "  deps = gcc", "  description = bitexact $in", "",
          "rule gameas",
-         "  command = clang $target -c $in -o $out", "  description = as $in", "",
+         f"  command = clang $target {RV_CC if BADGE else ''} -c $in -o $out", "  description = as $in", "",
          "rule natcc",
          "  command = gcc $native -MD -MF $out.d -c $in -o $out",
          "  depfile = $out.d", "  deps = gcc", "  description = native $in", "",
@@ -111,7 +152,7 @@ def main() -> None:
          "  description = globals that no source defines", "",
          "rule names",
          f"  command = llvm-nm --defined-only --extern-only --format=just-symbols $in | grep -v ':$$' | "
-         f"sort -u > $out && cat {ROOT}/tools/host/libc_names.txt >> $out",
+         f"sort -u > $out && cat {names_files} >> $out",
          "  description = native names", "",
          "rule prep",
          f"  command = $python {ROOT}/tools/host/elf_link.py prep --fork $fork --objects $list "
@@ -119,15 +160,22 @@ def main() -> None:
          "  description = repair names for the link", "",
          "rule link",
          "  command = gcc -m32 -no-pie -o $out $in @$rsp -Wl,--gc-sections -Wl,-Map=$out.map $libs",
-         "  description = link $out", ""]
+         "  description = link $out", "",
+         "rule badgelib",
+         f"  command = $python {ROOT}/tools/host/elf_link.py library --objects $rsp --natives $natives --gcc $gcc "
+         "--out $out $in",
+         "  description = library $out", ""]
 
     game_objs = []
     for src in sources:
         obj = f"obj/{src}.o"
         game_objs.append((obj, src))
         n.append(f"build {esc(obj)}: gamecxx {esc(SRC / src)}")
-        if src in routed:
-            n.append(f"  extra = -include {SRC}/cmake/bitexact/route.h")
+        extra = [f"-include {SRC}/cmake/bitexact/route.h"] if src in routed else []
+        if BADGE and not src.startswith(HOT):
+            extra.append(OPT)
+        if extra:
+            n.append(f"  extra = {' '.join(extra)}")
     n.append("")
 
     bx_objs = []
@@ -143,7 +191,10 @@ def main() -> None:
     n.append("")
 
     rt_game = []
-    for src in sorted((TA / "port/rt/game").glob("*.cpp")):
+    own = sorted((TA / "port/rt/game").glob("*.cpp"))
+    if not HARNESS:
+        own += sorted((TA / "port/rt/game_badge").glob("*.cpp"))
+    for src in own:
         rt_game.append(f"rt/{src.stem}.o")
         n.append(f"build rt/{src.stem}.o: gamecxx {esc(src)}")
     n.append("")
@@ -164,15 +215,22 @@ def main() -> None:
     n += [f"build gen/extra_data.cpp: extra {all_game} | {ROOT}/tools/host/elf_link.py {ROOT}/tools/host/elfobj.py",
           f"  list = {OUT}/objs.list",
           "build obj/extra_data.o: gamecxx gen/extra_data.cpp",
-          f"build natives.txt: names {libs_side} | {ROOT}/tools/host/libc_names.txt",
+          f"build natives.txt: names {libs_side} | {names_files}",
           f"build link/objects.rsp link/ta_link_gen.S: prep {all_game} obj/extra_data.o {' '.join(rt_game)} | natives.txt "
           f"{ROOT}/tools/host/elf_link.py {ROOT}/tools/host/elfobj.py",
           f"  list = {OUT}/alias.list", "  natives = natives.txt", "  dir = link",
           "build link/ta_link_gen.o: gameas link/ta_link_gen.S",
-          f"build totala: link {libs_side} link/ta_link_gen.o | link/objects.rsp",
-          "  rsp = link/objects.rsp",
-          f"build game: phony {all_game}",
-          "default totala", ""]
+          f"build game: phony {all_game}"]
+    if BADGE:
+        # The native objects are the PC's: they only say which names the
+        # native side defines, and the interface is the same on both.
+        n += [f"build libta_game.a: badgelib link/ta_link_gen.o {' '.join(bx_objs)} | link/objects.rsp natives.txt "
+              f"{ROOT}/tools/host/elf_link.py {ROOT}/tools/host/elfobj.py",
+              "  rsp = link/objects.rsp", "  natives = natives.txt", f"  gcc = {riscv_gcc()}",
+              "default libta_game.a", ""]
+    else:
+        n += [f"build totala: link {libs_side} link/ta_link_gen.o | link/objects.rsp",
+              "  rsp = link/objects.rsp", "default totala", ""]
     (OUT / "build.ninja").write_text("\n".join(n))
     print(f"gen_build: {OUT}/build.ninja: {len(game_objs)} game sources ({len(routed)} routed), "
           f"{len(bx_objs)} bitexact, {len(rt_game)} game-side start-up, {len(native_objs)} native")

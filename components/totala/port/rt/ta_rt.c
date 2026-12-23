@@ -11,6 +11,9 @@
 #include "ta_port.h"
 #include "ta_sys.h"
 #include "tacrt.h"
+#ifdef ESP_PLATFORM
+#include "tan_main.h"
+#endif
 
 void ta_rt_exit(int code)
 {
@@ -23,9 +26,13 @@ void ta_rt_exit(int code)
         ta_sys_shutdown();
     }
     ta_log("exit %d", code);
+#ifdef ESP_PLATFORM
+    tan_exit(code);
+#else
     fflush(NULL);
     /* Not exit(): other threads of the game may still run. */
     _exit(code);
+#endif
 }
 
 /* The port's C++ library calls this where the original would throw. */

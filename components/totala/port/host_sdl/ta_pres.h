@@ -85,6 +85,14 @@ unsigned ta_ev_delivered(void);
  */
 void ta_frames_screen_lock(const unsigned char **pixels, int *width, int *height, const uint32_t **colours, int scan);
 void ta_frames_screen_unlock(void);
+#ifdef ESP_PLATFORM
+/*
+ * The part of the picture that changed since the lock with `scan` before this
+ * one: columns x0 to x1 - 1, rows y0 to y1 - 1. For the scan-out, between
+ * lock and unlock.
+ */
+void ta_frames_changed_part(int *x0, int *y0, int *x1, int *y1);
+#endif
 /* Size of that picture, or 0 by 0. */
 void ta_frames_screen_size(int *width, int *height);
 /* 1 when the picture or its colours changed since the last lock. */

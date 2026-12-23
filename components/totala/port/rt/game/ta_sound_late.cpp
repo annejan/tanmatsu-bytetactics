@@ -8,6 +8,11 @@
 // ta_sound_use() turns a handle into the sample set and reads the file at the
 // first call. A file that cannot be read is tried once, as before.
 //
+// On the badge the heap is small. When it runs low, a sound that is not
+// loaded stays silent this time, and the sounds that do not play are freed:
+// the memory is for the models and scripts of units, which the game cannot do
+// without.
+//
 // Effects play on the main thread, outside the simulation's step: a match
 // queues them as events and plays them when the frame is drawn. Speech was
 // read from its file at each play already. Nothing here is locked.
@@ -23,14 +28,38 @@
 #include "util/engine_services.h"
 
 void* __cdecl GameAlloc(unsigned int size);
+extern "C" int __cdecl ta_memory_low(void); // port/host_common/ta_sys.c
+extern "C" int __cdecl host_sound_buffer_status(void* buffer);
 
 namespace {
 
 struct Entry {
+    Entry* next;
     void** set; // null until the first play
     bool tried;
     char path[1];
 };
+
+Entry* s_first;
+
+bool Plays(void** set)
+{
+    for (int i = 0; i < 4; i++)
+        if (set[i] != nullptr && host_sound_buffer_status(set[i]) > 0)
+            return true;
+    return false;
+}
+
+void FreeSilentSounds()
+{
+    for (Entry* e = s_first; e != nullptr; e = e->next) {
+        if (e->set == nullptr || Plays(e->set))
+            continue;
+        ((Sound*)g_game->sound)->ReleaseSampleSet(e->set);
+        e->set = nullptr;
+        e->tried = false;
+    }
+}
 
 }
 
@@ -40,6 +69,8 @@ void* __cdecl ta_sound_get(const char* path)
     e->set = nullptr;
     e->tried = false;
     strcpy(e->path, path);
+    e->next = s_first;
+    s_first = e;
     return e;
 }
 
@@ -49,6 +80,10 @@ void** __cdecl ta_sound_use(void* handle)
     if (e == nullptr)
         return nullptr;
     if (!e->tried) {
+        if (ta_memory_low()) {
+            FreeSilentSounds();
+            return nullptr;
+        }
         e->tried = true;
         e->set = (void**)((Sound*)g_game->sound)->LoadSample(e->path);
     }
@@ -60,6 +95,12 @@ void __cdecl ta_sound_put(void* handle)
     Entry* e = (Entry*)handle;
     if (e == nullptr)
         return;
+    for (Entry** at = &s_first; *at != nullptr; at = &(*at)->next) {
+        if (*at == e) {
+            *at = e->next;
+            break;
+        }
+    }
     ((Sound*)g_game->sound)->ReleaseSampleSet(e->set);
     GameFreeThunk(e);
 }

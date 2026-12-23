@@ -1,0 +1,13 @@
+# ESP-IDF Partition Table
+# Only the size check of the build uses this table. An app is not flashed: it
+# goes into AppFS over badgelink, and the badge keeps the launcher's own table.
+# The launcher's bootloader maps at most 50 pages of 64K of an app, so a
+# bigger image does not start. The one app slot here is those 50 pages: 3200K
+# (from tanmatsu-scummvm).
+# Name,   Type, SubType, Offset,   Size,   Flags
+nvs,	data,	nvs,	0x19000,	16K,
+otadata,	data,	ota,	0x1D000,	8K,
+phy_init,	data,	phy,	0x1F000,	4K,
+ota_0,	0,	ota_0,	0x20000,	3200K,
+appfs,	0x43,	3,	0x340000,	8192K,
+locfd,	data,	fat,	0xB40000,	3968K,

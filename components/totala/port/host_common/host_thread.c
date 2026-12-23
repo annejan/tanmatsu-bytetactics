@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Threads, mutexes, events and the atomic exchange, on pthread.
+ * Threads, mutexes, events and the atomic exchange, on pthread. On the
+ * badge the mutexes and events are FreeRTOS's own: ESP-IDF's condition
+ * variables know only the wall clock.
  */
 #include <errno.h>
 #include <fenv.h>
@@ -11,14 +13,36 @@
 #include "host.h"
 #include "ta_port.h"
 #include "ta_sys.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#include "esp_pthread.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "tan_main.h"
+#endif
 
 /*
  * The smallest stack a game thread gets. The game asks for 32 KiB for its
  * cursor thread and for "the default" (0) for its loader; Windows gives both
- * at least its default of 1 MiB of address space. The badge sets less.
+ * at least its default of 1 MiB of address space. On the badge a stack is
+ * real memory (PSRAM) from the first byte.
  */
 #ifndef TA_THREAD_STACK_MIN
+#ifdef ESP_PLATFORM
+#define TA_THREAD_STACK_MIN (48u << 10)
+#else
 #define TA_THREAD_STACK_MIN (1u << 20)
+#endif
+#endif
+/* The stack of a thread that asks for the default. */
+#ifndef TA_THREAD_STACK_DEFAULT
+#ifdef ESP_PLATFORM
+#define TA_THREAD_STACK_DEFAULT (192u << 10)
+#else
+#define TA_THREAD_STACK_DEFAULT TA_THREAD_STACK_MIN
+#endif
 #endif
 
 /* ---- threads ---- */
@@ -47,6 +71,10 @@ static void *thread_main(void *arg)
     if (ta_hook_thread_leave != NULL)
         ta_hook_thread_leave();
     ta_crash_thread_leave(cookie);
+#ifdef ESP_PLATFORM
+    ta_log("thread %u ends, %u bytes of its stack never used", host_thread_id(),
+           (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
     return NULL;
 }
 
@@ -55,7 +83,7 @@ int host_thread_start(void (*entry)(void *), unsigned int stack, void *param)
     struct thread_start *start;
     pthread_attr_t attr;
     pthread_t thread;
-    size_t size = stack > TA_THREAD_STACK_MIN ? stack : TA_THREAD_STACK_MIN;
+    size_t size = stack == 0 ? TA_THREAD_STACK_DEFAULT : stack > TA_THREAD_STACK_MIN ? stack : TA_THREAD_STACK_MIN;
     int err;
 
     if (entry == NULL)
@@ -71,7 +99,25 @@ int host_thread_start(void (*entry)(void *), unsigned int stack, void *param)
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     pthread_attr_setstacksize(&attr, size);
+#ifdef ESP_PLATFORM
+    {
+        /* The settings belong to the calling thread: put back what it had. */
+        esp_pthread_cfg_t before = esp_pthread_get_default_config();
+        esp_pthread_cfg_t cfg = before;
+
+        esp_pthread_get_cfg(&before);
+        cfg.stack_size = size;
+        cfg.stack_alloc_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+        cfg.prio = TAN_GAME_PRIORITY;
+        cfg.pin_to_core = TAN_HELPER_CORE;
+        cfg.thread_name = "ta-thread";
+        esp_pthread_set_cfg(&cfg);
+        err = pthread_create(&thread, &attr, thread_main, start);
+        esp_pthread_set_cfg(&before);
+    }
+#else
     err = pthread_create(&thread, &attr, thread_main, start);
+#endif
     pthread_attr_destroy(&attr);
     if (err != 0) {
         ta_log("thread: cannot start (error %d, stack %u)", err, (unsigned)size);
@@ -91,16 +137,154 @@ unsigned int host_thread_id(void)
     return id;
 }
 
+#ifdef ESP_PLATFORM
+/*
+ * The game's lock words are in PSRAM, and every change of them comes through
+ * here. A lock in internal RAM does not depend on what an atomic instruction
+ * does to an address in PSRAM.
+ */
+int host_atomic_exchange(int *target, int value)
+{
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    int before;
+
+    portENTER_CRITICAL(&lock);
+    before = *(volatile int *)target;
+    *(volatile int *)target = value;
+    portEXIT_CRITICAL(&lock);
+    return before;
+}
+#else
 int host_atomic_exchange(int *target, int value)
 {
     return __atomic_exchange_n(target, value, __ATOMIC_SEQ_CST);
 }
+#endif
 
 /* The PC's scheduler needs no help. */
 void host_thread_set_priority(int level)
 {
+#ifdef ESP_PLATFORM
+    if (level >= -2 && level <= 2)
+        vTaskPrioritySet(NULL, (UBaseType_t)(TAN_GAME_PRIORITY + level));
+#else
     (void)level;
+#endif
 }
+
+#ifdef ESP_PLATFORM
+
+/* ---- mutexes on the badge ---- */
+
+void *host_mutex_create(void)
+{
+    return xSemaphoreCreateRecursiveMutex();
+}
+
+void host_mutex_lock(void *mutex)
+{
+    if (mutex != NULL)
+        xSemaphoreTakeRecursive(mutex, portMAX_DELAY);
+}
+
+void host_mutex_unlock(void *mutex)
+{
+    if (mutex != NULL)
+        xSemaphoreGiveRecursive(mutex);
+}
+
+void host_mutex_destroy(void *mutex)
+{
+    if (mutex != NULL)
+        vSemaphoreDelete(mutex);
+}
+
+/* ---- events on the badge ---- */
+
+/*
+ * An event that resets itself lets one waiting thread go: a binary
+ * semaphore. One that is reset by hand lets all go: an event group.
+ */
+struct event {
+    SemaphoreHandle_t once;
+    EventGroupHandle_t all;
+};
+
+#define EVENT_BIT 1
+
+void *host_event_create(int manual_reset, int signalled)
+{
+    struct event *ev = calloc(1, sizeof *ev);
+
+    if (ev == NULL)
+        return NULL;
+    if (manual_reset)
+        ev->all = xEventGroupCreate();
+    else
+        ev->once = xSemaphoreCreateBinary();
+    if (ev->all == NULL && ev->once == NULL) {
+        free(ev);
+        return NULL;
+    }
+    if (signalled)
+        host_event_set(ev);
+    return ev;
+}
+
+void host_event_set(void *event)
+{
+    struct event *ev = event;
+
+    if (ev == NULL)
+        return;
+    if (ev->all != NULL)
+        xEventGroupSetBits(ev->all, EVENT_BIT);
+    else
+        xSemaphoreGive(ev->once);   /* fails when it is signalled already: fine */
+}
+
+void host_event_reset(void *event)
+{
+    struct event *ev = event;
+
+    if (ev == NULL)
+        return;
+    if (ev->all != NULL)
+        xEventGroupClearBits(ev->all, EVENT_BIT);
+    else
+        xSemaphoreTake(ev->once, 0);
+}
+
+int host_event_wait(void *event, unsigned int timeout_ms)
+{
+    struct event *ev = event;
+    TickType_t ticks;
+
+    if (ev == NULL) {
+        /* Windows fails at once. A short sleep keeps a caller's retry loop cool. */
+        host_sleep_ms(1);
+        return 0;
+    }
+    ticks = timeout_ms == HOST_WAIT_FOREVER ? portMAX_DELAY : timeout_ms == 0 ? 0 : pdMS_TO_TICKS(timeout_ms) + 1;
+    if (ev->all != NULL)
+        return (xEventGroupWaitBits(ev->all, EVENT_BIT, pdFALSE, pdTRUE, ticks) & EVENT_BIT) != 0;
+    return xSemaphoreTake(ev->once, ticks) == pdTRUE;
+}
+
+void host_event_destroy(void *event)
+{
+    struct event *ev = event;
+
+    if (ev == NULL)
+        return;
+    if (ev->all != NULL)
+        vEventGroupDelete(ev->all);
+    if (ev->once != NULL)
+        vSemaphoreDelete(ev->once);
+    free(ev);
+}
+
+#else
 
 /* ---- mutexes ---- */
 
@@ -242,3 +426,5 @@ void host_event_destroy(void *event)
     pthread_mutex_destroy(&ev->lock);
     free(ev);
 }
+
+#endif /* ESP_PLATFORM */

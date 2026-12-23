@@ -8,12 +8,16 @@
 # module runtime (the game runs with -modules=native), and fixed_trig.cpp
 # (replaced by lib/bitexact, as in the fork's default build), and blit.cpp
 # (x86 assembly, replaced by port/render).
+# With TA_HARNESS=0 the test harness is left out too (replaced by
+# port/rt/game_badge/ta_harness_stub.cpp).
 # Added at the end: link/data.cpp, the definitions of the game's globals.
 
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+drop='^src/host/win32/([^g]|g[^u])|^src/wasm/|^src/util/fixed_trig\.cpp$|^src/graphics/blit\.cpp$'
+[ "${TA_HARNESS:-1}" = 0 ] && drop="$drop|^src/harness/"
 bt="${BT_DIR:-$root/components/totala/btm}"
 python3 -I "$bt/tools/sources.py" --link-order |
     sed "s|^$bt/||" |
-    grep -v -E '^src/host/win32/([^g]|g[^u])|^src/wasm/|^src/util/fixed_trig\.cpp$|^src/graphics/blit\.cpp$'
+    grep -v -E "$drop"
 echo link/data.cpp

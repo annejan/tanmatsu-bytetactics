@@ -14,6 +14,11 @@
 
 #include "host.h"
 #include "ta_sys.h"
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "tan_main.h"
+#endif
 
 #ifndef TA_TIME_START_MS
 #define TA_TIME_START_MS 1000u
@@ -47,9 +52,17 @@ unsigned ta_time_since_init_ms(void)
     return (unsigned)(since_start_ns() / 1000000ull);
 }
 
-unsigned int host_time_ms(void)
+unsigned ta_time_ms(void)
 {
     return ta_time_since_init_ms() + TA_TIME_START_MS;
+}
+
+unsigned int host_time_ms(void)
+{
+#ifdef ESP_PLATFORM
+    tan_progress();
+#endif
+    return ta_time_ms();
 }
 
 /* In nanoseconds. */
@@ -66,6 +79,40 @@ unsigned int host_wall_seconds(void)
     return (unsigned int)time(NULL);
 }
 
+#ifdef ESP_PLATFORM
+/*
+ * The C library waits in a loop for times under a tick; this one always gives
+ * the core away. Zero lets threads of the same priority run, and once in
+ * 20 ms also those below, which a loop around host_sleep_ms(0) would starve.
+ */
+void host_sleep_ms(unsigned int ms)
+{
+    static _Thread_local TickType_t last;
+    TickType_t start = xTaskGetTickCount();
+
+    tan_progress();
+    if (ms == 0 && start - last < pdMS_TO_TICKS(20)) {
+        taskYIELD();
+        return;
+    }
+    /* One tick more than asked: the first one is already under way. */
+    vTaskDelay(ms == 0 ? 1 : pdMS_TO_TICKS(ms) + 1);
+    last = xTaskGetTickCount();
+}
+
+/* ESP-IDF declares this one and has no body for it. ta_service.c sleeps with it. */
+int nanosleep(const struct timespec *time, struct timespec *left)
+{
+    unsigned long long ns = (unsigned long long)time->tv_sec * 1000000000ull + (unsigned long long)time->tv_nsec;
+    const unsigned long long tick_ns = 1000000000ull / configTICK_RATE_HZ;
+
+    if (left != NULL)
+        left->tv_sec = left->tv_nsec = 0;
+    if (ns != 0)
+        vTaskDelay((TickType_t)((ns + tick_ns - 1) / tick_ns) + 1);
+    return 0;
+}
+#else
 void host_sleep_ms(unsigned int ms)
 {
     unsigned long long end;
@@ -87,3 +134,4 @@ void host_sleep_ms(unsigned int ms)
         nanosleep(&left, NULL);
     }
 }
+#endif

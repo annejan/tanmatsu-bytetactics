@@ -49,11 +49,29 @@ void ta_hook_thread_enter(void);
 void ta_hook_thread_leave(void);
 unsigned ta_hook_clipboard_text(char *buf, unsigned size);
 
+/*
+ * For the game side: 1 when the heap has so little left that the game
+ * should go on without a sound that is not loaded yet. Always 0 on the PC.
+ */
+int ta_memory_low(void);
+
 /* ---- Between the files of port/host_common ---- */
 
 /* host_time.c: the clock that host_time_ms() and the log share. */
 void ta_time_init(void);
 unsigned ta_time_since_init_ms(void);
+/*
+ * The same time as host_time_ms(), and nothing else: on the badge
+ * host_time_ms() can end the program, so code that holds a lock calls this.
+ */
+unsigned ta_time_ms(void);
+
+/*
+ * host_settings.c, on the badge: writes the changed settings to the card.
+ * With now == 0 only when the last change is 2 s old. The PC writes them at
+ * each change.
+ */
+void ta_settings_flush(int now);
 
 /* ta_sys.c */
 int ta_log_fd(void);            /* ta.log, or -1; for the crash handler */

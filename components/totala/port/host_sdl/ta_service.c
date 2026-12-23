@@ -40,6 +40,11 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+
 #define KEY_UP_DELAY_MS 50u
 #define EXIT_GRACE_MS 3000u
 #define EXIT_MAIN_GRACE_MS 500u
@@ -85,6 +90,9 @@ static unsigned g_stats_every = 5000;
 
 static pthread_t g_thread;
 static int g_thread_started;
+#ifdef ESP_PLATFORM
+static TaskHandle_t g_task;
+#endif
 static atomic_int g_stop;
 static atomic_int g_exit_due;
 static atomic_int g_exit_claimed;
@@ -363,6 +371,9 @@ static void *service_main(void *unused)
     int busy = g_action_count != 0 || g_exit_after >= 0;
 
     (void)unused;
+#ifdef ESP_PLATFORM
+    g_task = xTaskGetCurrentTaskHandle();
+#endif
     while (!atomic_load(&g_stop)) {
         struct timespec nap = { 0, busy ? 2000000 : 20000000 };
         unsigned now = ta_pres_ms();
@@ -419,6 +430,17 @@ static long env_number(const char *name, long fallback)
     return end != value && n >= 0 ? n : fallback;
 }
 
+/* The service thread itself may end the program and so stop the service. */
+static int on_service_thread(void)
+{
+#ifdef ESP_PLATFORM
+    /* pthread_self() stops the program on a task that pthread_create() did not make. */
+    return xTaskGetCurrentTaskHandle() == g_task;
+#else
+    return pthread_equal(pthread_self(), g_thread);
+#endif
+}
+
 void ta_service_start(void)
 {
     const char *value;
@@ -458,7 +480,7 @@ void ta_service_stop(void)
         return;
     }
     atomic_store(&g_stop, 1);
-    if (!pthread_equal(pthread_self(), g_thread)) {
+    if (!on_service_thread()) {
         pthread_join(g_thread, NULL);
         g_thread_started = 0;
     }

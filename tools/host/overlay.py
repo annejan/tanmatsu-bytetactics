@@ -5,6 +5,9 @@
   tools/host/overlay.py <out folder>
 
 The fork (components/totala/btm) is a pinned submodule and is never edited.
+TA_BADGE=1 in the environment adds the edits that fit the game into the
+badge's memory (LOW_MEMORY_EDITS).
+
 Each edit replaces one text that must occur exactly once in its file, so a
 new version of the fork that moves it stops the build here. Files that did
 not change keep their time, so ninja rebuilds only what an edit touches.
@@ -12,6 +15,7 @@ not change keep their time, so ninja rebuilds only what an edit touches.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -24,6 +28,11 @@ SCRIPTS = "unit scripts load at first use (port/rt/game/ta_script_late.cpp)"
 SOUNDS = "sounds load at first play (port/rt/game/ta_sound_late.cpp)"
 POOL = "a path search pool of 16,384 nodes instead of 65,536"
 HALF = "half of the sine table (tools/host/halve_sincos.py)"
+BADGE = "x86 assembly only on x86; a log line or a trap on the badge"
+BREAKPOINT = "#ifdef __i386__\n            __asm int 3\n#else\n            __builtin_trap();\n#endif\n"
+MAP_PARTS = "the map file without its tile pictures (port/rt/game/ta_map_load.cpp)"
+FEATURE_FILES = "feature definitions stay on the card (port/rt/game/ta_feature_tdf.cpp)"
+LOW_MEMORY = "sizes for the badge's memory"
 UNIT_MODEL = "LoadNative((unsigned)((void **)g_game->types.get())[{}->unitDefIndex])"
 USE_MODEL = "ta_model_use(((void **)g_game->types.get())[{}->unitDefIndex])"
 DECLARE = "void* __cdecl ta_model_get(const char*);\nvoid* __cdecl ta_model_use(void*);\nvoid __cdecl ta_model_put(void*);\n"
@@ -31,6 +40,11 @@ DECLARE_SCRIPTS = ("void* __cdecl ta_script_get(void*, const char*);\nvoid* __cd
                    "void __cdecl ta_script_put(void*);\n")
 DECLARE_SOUNDS = ("void* __cdecl ta_sound_get(const char*);\nvoid** __cdecl ta_sound_use(void*);\n"
                   "void __cdecl ta_sound_put(void*);\n")
+
+DECLARE_MAPS = ("void* __cdecl ta_map_load(const char*);\nvoid* __cdecl ta_map_tiles(void);\n"
+                "int __cdecl ta_map_fits(const char*);\n")
+DECLARE_FEATURES = ("class TdfFile;\nvoid __cdecl ta_feature_file(const char*);\n"
+                    "TdfFile* __cdecl ta_feature_find(const char*);\nvoid __cdecl ta_feature_files_free(void);\n")
 
 # (file, reason, old text, new text)
 EDITS = (
@@ -89,6 +103,75 @@ EDITS = (
      "    xs = bx_mul_ext(x, e[0], e[1], (e[4] >> 16) ^ mirrored);\n"),
     ("lib/bitexact/fixed_trig.c", HALF, "    ys = bx_mul_ext(y, e[0], e[1], e[4] >> 16);\n",
      "    ys = bx_mul_ext(y, e[0], e[1], (e[4] >> 16) ^ mirrored);\n"),
+    ("src/map/line_of_sight.cpp", MAP_PARTS, "tnt = (int*)LoadFileWithProgress(g_seams.mission->GetNameSlot(1));",
+     "tnt = (int*)ta_map_load(g_seams.mission->GetNameSlot(1));"),
+    ("src/map/line_of_sight.cpp", MAP_PARTS,
+     "(unsigned int*)GameAllocIgnoreTag(\"TILE SET\", info.tile_set_count * 0x400 + 8);",
+     "(unsigned int*)ta_map_tiles();"),
+    ("src/map/line_of_sight.cpp", MAP_PARTS,
+     "    memcpy(mapSettings->iconSet->data, info.tile_set_src, info.tile_set_count * 0x400);\n", ""),
+    ("src/map/features.cpp", FEATURE_FILES,
+     "        TdfFile* obj = new TdfFile;\n        if (obj->LoadFile(it->name.data)) {\n"
+     "            s_featureTdfParsers->push_back(obj);\n        } else {\n            delete obj;\n        }\n",
+     "        ta_feature_file(it->name.data);\n"),
+    ("src/map/features.cpp", FEATURE_FILES, "    delete s_featureTdfParsers;\n",
+     "    delete s_featureTdfParsers;\n    ta_feature_files_free();\n"),
+    ("src/map/features.cpp", FEATURE_FILES, "TdfFile* __stdcall FindFeatureFile(const char* name)\n{\n",
+     "TdfFile* __stdcall FindFeatureFile(const char* name)\n{\n    return ta_feature_find(name);\n"),
+    # 136 bytes an entry, 15 inboxes. Battles with up to 250 units had at
+    # most 9 waiting. A full inbox delivers at once, as with 1,024.
+    ("src/game/scheduler.cpp", "inboxes of 64 events instead of 1,024", "kInboxCapacity = 1024;", "kInboxCapacity = 64;"),
+    # --- Badge build: x86 assembly outside x86 (begin) ---
+    ("src/game/main.cpp", BADGE, "    int zero = 0;\n    __try {\n        __asm {\n",
+     "#ifndef __i386__\n    host_log(message);\n    host_log(\"\\n\");\n#else\n"
+     "    int zero = 0;\n    __try {\n        __asm {\n"),
+    ("src/game/main.cpp", BADGE, "message), EXCEPTION_EXECUTE_HANDLER) {\n    }\n}\n\n// FUNCTION: 0x49e6f0",
+     "message), EXCEPTION_EXECUTE_HANDLER) {\n    }\n#endif\n}\n\n// FUNCTION: 0x49e6f0"),
+    ("src/debug/debug_lib.cpp", BADGE, "if (*p != fill)\n            __asm int 3\n",
+     "if (*p != fill)\n" + BREAKPOINT),
+    ("src/debug/debug_lib.cpp", BADGE, "if (*bytes != *pattern)\n            __asm int 3\n",
+     "if (*bytes != *pattern)\n" + BREAKPOINT),
+    # --- Badge build (end) ---
+)
+
+# Only with TA_BADGE=1.
+LOW_MEMORY_EDITS = (
+    # The badge has no address space to reserve: the block has one size.
+    # A match takes 2.4 MB, 22.5 bytes per map cell, 1 KB per tile picture
+    # and 5 KB per unit of it (ta_map_load.cpp).
+    ("src/state/block.h", LOW_MEMORY, "kSimBlockBytes = 32u << 20;", "kSimBlockBytes = 13u << 20;"),
+    ("src/state/block.h", LOW_MEMORY, "kSimBlockCeilingBytes = 256u << 20;", "kSimBlockCeilingBytes = kSimBlockBytes;"),
+    ("src/game/match_setup.cpp", LOW_MEMORY, "must be at least 33554432", "must be at least 13631488"),
+    ("src/game/match_setup.cpp", LOW_MEMORY, "must be at most 268435456", "must be at most 13631488"),
+    # Every tick a byte for each 4 map cells, 48 bytes a unit, 12 a shot.
+    # The largest map that fits needs 140 KB.
+    ("src/state/sim_radar.h", LOW_MEMORY, "SIM_RADAR_ARENA_BYTES = 512u << 10", "SIM_RADAR_ARENA_BYTES = 192u << 10"),
+    # Units per player, unless the settings say otherwise.
+    ("src/game/game_state.cpp", LOW_MEMORY, "GetPreferenceInt((char *)g_unitLimitKey, 0xfa)",
+     "GetPreferenceInt((char *)g_unitLimitKey, 100)"),
+    # The game draws a building at twice its size in this buffer and halves
+    # it (Anti-Alias), so its pictures are at most 300x300. Without that step
+    # the buffer takes 260 KB instead of 720 KB.
+    ("src/graphics/model_render.cpp", LOW_MEMORY,
+     "AllocDepthFrame(\"CompositeBuffer\", 600, 600)", "AllocDepthFrame(\"CompositeBuffer\", 360, 360)"),
+    ("src/graphics/model_render.cpp", LOW_MEMORY,
+     "    if ((*(Flags_37f06*)&g_game->flags_37f06).bits.antiAlias) {\n        if ((list->OwnerView()",
+     "    if (false && (*(Flags_37f06*)&g_game->flags_37f06).bits.antiAlias) {\n        if ((list->OwnerView()"),
+    ("src/graphics/model_render.cpp", LOW_MEMORY,
+     "    if (((Flags_37f06*)&g_game->flags_37f06)->bits.antiAlias) {\n        if ((list->OwnerView()",
+     "    if (false && ((Flags_37f06*)&g_game->flags_37f06)->bits.antiAlias) {\n        if ((list->OwnerView()"),
+    # The backgrounds of the menus, 300 KB each, before the match loads.
+    ("src/game/game_load.cpp", LOW_MEMORY, "        LoadPictureCached(\"loadgame2bg\", 0, 0, 0);\n",
+     "        FreePictureCache();\n        LoadPictureCached(\"loadgame2bg\", 0, 0, 0);\n"),
+    ("src/frontend/skirmish_menu.cpp", LOW_MEMORY,
+     "        int n2 = g_game->playerCount;\n        int c2 = 0;\n",
+     "        if (!ta_map_fits(g_seams.mission->GetNameSlot(1))) {\n"
+     "            OpenMessageBox(&g_game->gui, \"This map is too large for this device. Please choose a smaller map.\",\n"
+     "                         0x1e0, 1, 1);\n"
+     "            ClearSelectedGadget(menu);\n"
+     "            return;\n"
+     "        }\n\n"
+     "        int n2 = g_game->playerCount;\n        int c2 = 0;\n"),
 )
 
 # (declarations, files that need them at their top)
@@ -98,20 +181,24 @@ DECLARING = (
     (DECLARE_SCRIPTS, ("src/scripts/unit_script_alloc.cpp", "src/scripts/cob.cpp", "src/scripts/object_state.cpp",
                        "src/units/unit_types.cpp", "src/units/units.cpp")),
     (DECLARE_SOUNDS, ("src/sound/sound.cpp",)),
+    (DECLARE_FEATURES, ("src/map/features.cpp",)),
+    (DECLARE_MAPS, ("src/map/line_of_sight.cpp", "src/frontend/skirmish_menu.cpp")),
 )
 
 
 def main() -> None:
     out = Path(sys.argv[1])
     edited: dict[str, str] = {}
-    for file, reason, old, new in EDITS:
+    edits = EDITS + (LOW_MEMORY_EDITS if os.environ.get("TA_BADGE") == "1" else ())
+    for file, reason, old, new in edits:
         text = edited.get(file) or (FORK / file).read_bytes().decode("latin-1").replace("\r\n", "\n")
         if text.count(old) != 1:
             raise SystemExit(f"overlay: {file}: {text.count(old)} places for the edit \"{reason}\"")
         edited[file] = text.replace(old, new)
     for declarations, files in DECLARING:
         for file in files:
-            edited[file] = declarations + edited[file]
+            if file in edited:
+                edited[file] = declarations + edited[file]
     wanted = set()
     written = 0
     for folder in FOLDERS:
@@ -130,7 +217,7 @@ def main() -> None:
     for path in out.rglob("*"):
         if path.is_file() and path.relative_to(out).as_posix() not in wanted:
             path.unlink()
-    print(f"overlay: {len(wanted)} files, {written} written, {len(EDITS)} edits in {len(edited)} files")
+    print(f"overlay: {len(wanted)} files, {written} written, {len(edits)} edits in {len(edited)} files")
 
 
 if __name__ == "__main__":

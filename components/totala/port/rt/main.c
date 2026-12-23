@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Start of the program on the PC.
+ * Start of the program. On the badge host_tanmatsu/tan_main.c calls it, on
+ * the thread that becomes the game's.
  *
  * The native side starts first. Then the game's own static initialisers run,
  * from the table that tools/host/elf_link.py made: only the ones the original
@@ -18,7 +19,12 @@ extern void (*const ta_game_init_table[])(void);
 /* port/rt/game/ta_entry.cpp */
 int ta_game_entry(char *command_line);
 
+#ifdef ESP_PLATFORM
+int ta_main(int argc, char **argv);
+int ta_main(int argc, char **argv)
+#else
 int main(int argc, char **argv)
+#endif
 {
     ta_sys_init(argc, argv);
     tacrt_init();

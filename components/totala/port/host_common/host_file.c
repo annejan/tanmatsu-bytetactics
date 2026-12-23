@@ -16,6 +16,9 @@
 
 /* ---- files ---- */
 
+/* The badge reads its card through a window of its own: port/host_tanmatsu/tan_file.c. */
+#ifndef ESP_PLATFORM
+
 void *host_file_open_read(const char *path)
 {
     char host[TA_PATH_MAX];
@@ -119,6 +122,8 @@ void host_file_close(void *file)
     if (file != NULL)
         fclose((FILE *)file);
 }
+
+#endif /* ESP_PLATFORM */
 
 /* ---- folders ---- */
 

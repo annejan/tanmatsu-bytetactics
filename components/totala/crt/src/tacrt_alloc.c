@@ -2,11 +2,15 @@
 /*
  * The heap of the game: malloc, calloc, realloc, free, _msize, _expand.
  *
- * Each block has a header of 8 bytes in front of it: the size that the
- * game asked for (so _msize returns exactly that, as the 1997 runtime
- * does) and the distance back to the start of the platform's block. The
- * game's block is aligned to 8 bytes also when the platform's allocator
- * aligns to 4 only.
+ * Each block has a header of 4 bytes in front of it: the size that the game
+ * asked for (so _msize returns exactly that, as the 1997 runtime does), and
+ * in the highest bit how far the platform's block starts before the game's
+ * block. The game's block is aligned to 8 bytes. The platform aligns to 4 at
+ * least, so the distance is 4 or 8, and a block costs 8 bytes more than the
+ * game asked for.
+ *
+ * On the badge every block is in PSRAM, small ones too: internal RAM is for
+ * the drivers.
  *
  * The game's operator new and its own allocator sit on top of these.
  */
@@ -19,41 +23,60 @@
 #include <malloc.h>
 #endif
 
-typedef struct {
-    uint32_t size;      /* bytes the game asked for */
-    uint32_t offset;    /* from the platform's block to the game's block */
-} block_header;
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#define PLATFORM_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define platform_malloc(size) heap_caps_malloc(size, PLATFORM_CAPS)
+#define platform_realloc(block, size) heap_caps_realloc(block, size, PLATFORM_CAPS)
+#else
+#define platform_malloc(size) malloc(size)
+#define platform_realloc(block, size) realloc(block, size)
+#endif
 
-_Static_assert(sizeof(block_header) == 8, "the header is 8 bytes");
+#define OVERHEAD 8u
+#define FAR_BIT 0x80000000u     /* the platform's block starts 8 bytes before the game's, not 4 */
+#define LARGEST (FAR_BIT - 1 - OVERHEAD)
 
-/* 8 for the header, and room to move up to the next multiple of 8. */
-#define OVERHEAD (sizeof(block_header) + 7)
-
-static block_header *header_of(void *block)
+static uint32_t *header_of(void *block)
 {
-    return (block_header *)((char *)block - sizeof(block_header));
+    return (uint32_t *)block - 1;
+}
+
+static size_t size_of(void *block)
+{
+    return *header_of(block) & ~FAR_BIT;
+}
+
+/* From the platform's block to the game's. */
+static size_t offset_of(void *block)
+{
+    return (*header_of(block) & FAR_BIT) ? 8 : 4;
+}
+
+static size_t offset_in(const char *raw)
+{
+    return ((uintptr_t)raw & 7) == 0 ? 8 : 4;
 }
 
 /* The game's block inside a platform block, and its header filled in. */
 static void *place(char *raw, size_t size)
 {
-    uintptr_t user = ((uintptr_t)raw + sizeof(block_header) + 7) & ~(uintptr_t)7;
-    block_header *h = header_of((void *)user);
+    size_t offset = offset_in(raw);
+    char *block = raw + offset;
 
-    h->size = (uint32_t)size;
-    h->offset = (uint32_t)(user - (uintptr_t)raw);
-    return (void *)user;
+    *header_of(block) = (uint32_t)size | (offset == 8 ? FAR_BIT : 0);
+    return block;
 }
 
 void *tacrt_malloc(size_t size)
 {
     char *raw;
 
-    if (size > SIZE_MAX - OVERHEAD) {
+    if (size > LARGEST) {
         *tacrt_errno() = TACRT_ENOMEM;
         return NULL;
     }
-    raw = malloc(size + OVERHEAD);
+    raw = platform_malloc(size + OVERHEAD);
     if (raw == NULL) {
         *tacrt_errno() = TACRT_ENOMEM;
         return NULL;
@@ -65,7 +88,7 @@ void *tacrt_calloc(size_t count, size_t size)
 {
     void *block;
 
-    if (size != 0 && count > (SIZE_MAX - OVERHEAD) / size) {
+    if (size != 0 && count > LARGEST / size) {
         *tacrt_errno() = TACRT_ENOMEM;
         return NULL;
     }
@@ -78,15 +101,14 @@ void *tacrt_calloc(size_t count, size_t size)
 void tacrt_free(void *block)
 {
     if (block != NULL)
-        free((char *)block - header_of(block)->offset);
+        free((char *)block - offset_of(block));
 }
 
 /* realloc(block, 0) frees the block and returns NULL. */
 void *tacrt_realloc(void *block, size_t size)
 {
-    block_header old;
-    char *raw;
-    void *moved;
+    size_t old_size, old_offset;
+    char *raw, *moved;
 
     if (block == NULL)
         return tacrt_malloc(size);
@@ -94,41 +116,42 @@ void *tacrt_realloc(void *block, size_t size)
         tacrt_free(block);
         return NULL;
     }
-    if (size > SIZE_MAX - OVERHEAD) {
+    if (size > LARGEST) {
         *tacrt_errno() = TACRT_ENOMEM;
         return NULL;
     }
-    old = *header_of(block);
-    raw = realloc((char *)block - old.offset, size + OVERHEAD);
+    old_size = size_of(block);
+    old_offset = offset_of(block);
+    raw = platform_realloc((char *)block - old_offset, size + OVERHEAD);
     if (raw == NULL) {
         *tacrt_errno() = TACRT_ENOMEM;
         return NULL;
     }
     /* The data sits at the old offset; the new block may want another. */
-    moved = (void *)(((uintptr_t)raw + sizeof(block_header) + 7) & ~(uintptr_t)7);
-    if ((char *)moved != raw + old.offset)
-        memmove(moved, raw + old.offset, old.size < size ? old.size : size);
+    moved = raw + offset_in(raw);
+    if (moved != raw + old_offset)
+        memmove(moved, raw + old_offset, old_size < size ? old_size : size);
     return place(raw, size);
 }
 
 size_t tacrt_msize(void *block)
 {
-    return header_of(block)->size;
+    return size_of(block);
 }
 
 /* A block never grows in place here. */
 void *tacrt_expand(void *block, size_t size)
 {
-    block_header *h;
+    uint32_t *h;
 
     if (block == NULL)
         return NULL;
     h = header_of(block);
-    if (size > h->size) {
+    if (size > size_of(block)) {
         *tacrt_errno() = TACRT_ENOMEM;
         return NULL;
     }
-    h->size = (uint32_t)size;
+    *h = (uint32_t)size | (*h & FAR_BIT);
     return block;
 }
 

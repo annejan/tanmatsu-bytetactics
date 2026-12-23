@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SHT_SYMTAB, SHT_RELA, SHT_NOBITS, SHT_REL, SHT_GROUP = 2, 4, 8, 9, 17
-SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 1, 2, 4
+SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE = 1, 2, 4, 0x10
 SHN_UNDEF, SHN_ABS, SHN_COMMON = 0, 0xFFF1, 0xFFF2
 STB_LOCAL, STB_GLOBAL, STB_WEAK = 0, 1, 2
 STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE = 0, 1, 2, 3, 4
@@ -27,7 +27,18 @@ STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_SECTION, STT_FILE = 0, 1, 2, 3, 4
 # COFF values the fork's tools test for.
 COFF_CODE, COFF_UNINIT, COFF_COMDAT, COFF_WRITE = 0x20, 0x80, 0x1000, 0x80000000
 COFF_DIR32, COFF_REL32 = 0x06, 0x14
+EM_386, EM_RISCV = 3, 243
 R_386_32, R_386_PC32, R_386_PLT32 = 1, 2, 4
+R_RISCV_32, R_RISCV_JAL, R_RISCV_CALL, R_RISCV_CALL_PLT = 1, 17, 18, 19
+R_RISCV_PCREL_HI20, R_RISCV_HI20 = 23, 26
+# What a relocation does with its symbol, in COFF's terms. The low half of a
+# RISC-V address pair (LO12) names the same symbol as its high half, or a
+# local label at it, and carries nothing new.
+KINDS = {
+    EM_386: {R_386_32: COFF_DIR32, R_386_PC32: COFF_REL32, R_386_PLT32: COFF_REL32},
+    EM_RISCV: {R_RISCV_32: COFF_DIR32, R_RISCV_HI20: COFF_DIR32, R_RISCV_PCREL_HI20: COFF_REL32,
+               R_RISCV_JAL: COFF_REL32, R_RISCV_CALL: COFF_REL32, R_RISCV_CALL_PLT: COFF_REL32},
+}
 
 _DECORATED = re.compile(r"^[_@].*@\d+$")
 _VERBATIM = ("?", ".", "__real@", "__xmm@", "$")
@@ -97,6 +108,7 @@ class ElfObject:
     symbols: list[Symbol] = field(default_factory=list)
     relocs: dict[int, list[Reloc]] = field(default_factory=dict)
     symtab_offset: int = 0
+    machine: int = EM_386
 
     @classmethod
     def read(cls, path: Path) -> "ElfObject":
@@ -115,6 +127,9 @@ class ElfObject:
             return data[table_offset + at:end].decode("latin-1")
 
         obj = cls(Path(path), data)
+        obj.machine, = struct.unpack_from("<H", data, 0x12)
+        if obj.machine not in KINDS:
+            raise SystemExit(f"{path}: machine {obj.machine} is neither x86 nor RISC-V")
         for i, (name, typ, flags, _, offset, size, link, info, _, _) in enumerate(raw):
             obj.sections.append(Section(i, cstr(names[4], name), typ, flags, offset, size, link, info))
         for sec in obj.sections:
@@ -153,6 +168,14 @@ class ElfObject:
         if sec.type == SHT_NOBITS:
             return bytes(sec.size)
         return bytes(self.data[sec.offset:sec.offset + sec.size])
+
+    def align_at_least(self, sec: Section, align: int) -> bool:
+        """Raise a section's alignment in place. False when it was high enough."""
+        at = struct.unpack_from("<I", self.data, 0x20)[0] + sec.index * 40 + 32
+        if struct.unpack_from("<I", self.data, at)[0] >= align:
+            return False
+        struct.pack_into("<I", self.data, at, align)
+        return True
 
     def undefine(self, sym: Symbol) -> None:
         """Make a defined global symbol an undefined reference, in place."""
@@ -199,7 +222,7 @@ class Adapter:
         elf, over = self.elf(path), self.overlay(path)
         out = []
         for sym in elf.symbols[1:]:
-            if sym.type in (STT_SECTION, STT_FILE) or not sym.name:
+            if sym.type in (STT_SECTION, STT_FILE) or not sym.name or sym.name.startswith(".L"):
                 continue
             is_global = sym.is_global or (sym.name in over.globalize and sym.defined)
             section = sym.shndx if sym.defined and sym.shndx < SHN_ABS else (-1 if sym.shndx == SHN_ABS else 0)
@@ -226,7 +249,7 @@ class Adapter:
         """objread.parse() for an ELF object."""
         o = self.objread
         elf = self.elf(path)
-        kinds = {R_386_32: COFF_DIR32, R_386_PC32: COFF_REL32, R_386_PLT32: COFF_REL32}
+        kinds = KINDS[elf.machine]
         secs = []
         for sec in elf.sections[1:]:
             relocs = [(r.offset, r.sym, kinds.get(r.type, 0x100 + r.type)) for r in elf.relocs.get(sec.index, [])]

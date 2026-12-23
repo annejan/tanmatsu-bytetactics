@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: MIT
+#
+# The game's zeroed static data (175 KB) goes to PSRAM. elf_link.py names it
+# .ext_ram.bss, which ESP-IDF places there by itself; the rule below is for a
+# library whose data still has the ordinary names. The port's own files keep theirs in internal RAM: the mixer, the
+# events and the input state are used all the time. A name here is the name
+# of an object file without its ending.
+
+[scheme:totala_extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:totala_game]
+archive: libta_game.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (totala_extram_bss)
+    else:
+        * (default)

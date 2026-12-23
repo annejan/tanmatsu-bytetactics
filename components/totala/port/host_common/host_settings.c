@@ -2,7 +2,9 @@
 /*
  * The game's settings: the registry of the original, kept here in the text
  * file <TA_HOME>/settings.ini. The file is read at the first use and written
- * again at each change.
+ * again at each change. The first start makes 78 changes, and each write takes
+ * long on an SD card: the badge writes once, 2 s after the last change and at
+ * the end of the program (ta_settings_flush()).
  *
  *   [Total Annihilation]
  *   DisplayModeWidth=int:640
@@ -14,6 +16,8 @@
  * prefix: a whole number is an int, any other text a string.
  */
 #include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -383,6 +387,39 @@ static void load(void)
     fclose(f);
 }
 
+#ifdef ESP_PLATFORM
+#define SETTLE_MS 2000u
+
+static atomic_bool g_unsaved;
+static unsigned g_changed_ms;
+
+/* Called with the lock held. */
+static void changed(void)
+{
+    g_changed_ms = ta_time_since_init_ms();
+    atomic_store(&g_unsaved, true);
+}
+
+void ta_settings_flush(int now)
+{
+    if (!atomic_load_explicit(&g_unsaved, memory_order_relaxed))
+        return;
+    /* At the end of the program a stopped thread can hold the lock: then its change is lost. */
+    if (pthread_mutex_trylock(&g_lock) != 0)
+        return;
+    if (now || ta_time_since_init_ms() - g_changed_ms >= SETTLE_MS) {
+        atomic_store(&g_unsaved, false);
+        save();
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+#else
+static void changed(void)
+{
+    save();
+}
+#endif
+
 /* ---- the host functions ---- */
 
 int host_setting_get(int scope, const char *section, const char *name, int type, void *buf, unsigned int *size)
@@ -440,7 +477,7 @@ int host_setting_set(int scope, const char *section, const char *name, int type,
     if (!g_loaded)
         load();
     if (put(section, name, type, buf, size) == 1)
-        save();
+        changed();
     pthread_mutex_unlock(&g_lock);
     return 1;
 }

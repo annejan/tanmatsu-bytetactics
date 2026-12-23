@@ -280,6 +280,36 @@ Nothing is pushed or published until the human says so, each time.
   1.3 MB `bx_sincos_table` moved or shrunk. Plugin candidates: parts not
   needed during a battle, such as the menus.
 
+### First whole badge build (2026-12-23), not run on a badge yet
+
+- `make build DEVICE=tanmatsu` builds the game library (`build/ta_game`,
+  clang) and the app. `application.bin` is 2,421,568 bytes of 3,276,800.
+  Internal RAM: 124,876 bytes static, 316,420 left. PSRAM: 175,176 bytes
+  static, and the simulation block of 13 MiB, taken at the start.
+- The same library ran on the PC in a RISC-V interpreter
+  (`tools/host/rvrun`), with the PC's native side and `TA_MEM_MB=15`: menus,
+  Canal Crossing loaded, wind generator built, exit code 0. Most stack used
+  by the game's thread: 172,016 bytes; it has 256 KB.
+- The badge build always gets `TA_BADGE=1` (`gen_build.py`).
+- Packed globals had an alignment of 1 and lay on odd addresses.
+  `elf_link.py` raises every data section to 4, as in the original program.
+- The game's lock words are in PSRAM. `host_atomic_exchange` changes them
+  under a lock in internal RAM.
+- Not measured on a badge: misaligned `flw` and `fsw` in packed structures.
+  Misaligned integer loads and stores work (tanmatsu-dosbox).
+  `tan_float.c` tests them at the start and logs the result. If the processor
+  traps, a handler in front of ESP-IDF's does each one byte by byte and the
+  game goes on, slower. The heartbeat line counts them.
+- After two reviews (2026-12-23): closed archives stay open in `tan_file.c`
+  (30 opens on the card up to a battle on the PC, a review counted 435 before);
+  `settings.ini` is written 2 s after the last change and at the end, not 78
+  times at the first start; with less than 1.5 MB of PSRAM free, sounds that
+  are not loaded stay silent and silent ones are freed. `application.bin` is
+  now 2,426,128 bytes, static internal RAM about 126.7 KB.
+- Open: a campaign map that is too large ends the app with a message. Only the
+  skirmish menu asks `ta_map_fits()` first. The power button saves the
+  settings, not the match.
+
 ## The badge protocol
 
 Not used yet. Before the first badgelink command: `badge_claim` with
@@ -295,3 +325,16 @@ None yet.
   measured exactly by matching the exe's import names (`objdump -p`)
   against the source. Source: this file, "Measured so far". Badge: no.
   Belongs: choosing.md.
+
+## First boot on the badge (2026-12-23)
+
+Build 1 (SHA-256 `fbebaa09...`, 2,426,128 bytes) started at the first try. The human played a skirmish with a USB mouse: "sounds good :-) looks good", "plays good".
+
+From the console, 78 to 119 s after the start:
+
+- 27 to 29 pictures a second on the panel, about 52 frame calls a second, 0 sound underruns.
+- Free PSRAM about 7.2 MB, least 6.98 MB. Free internal RAM 298 KB.
+- Game stack: 89,932 bytes never used, of 256 KB.
+- Colour conversion takes 14 to 17 ms a picture and the copy about 4 ms: the first place to look for more speed.
+
+Not looked at yet: the misaligned float line in the log, large battles, larger maps, the keyboard as a mouse.
