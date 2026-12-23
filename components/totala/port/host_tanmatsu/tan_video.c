@@ -33,7 +33,8 @@
  *
  * Options, read once in ta_pres_init():
  *   TA_NO_DIALOG=1     host_message() writes the log only
- *   TA_NO_STRIPS=1     no strips, to compare the ways on the badge
+ *   TA_STRIPS=1        whole pictures in strips by DMA, to compare the ways on
+ *                      the badge. Off: on the badge it was no faster.
  */
 #include "../../btm/interfaces/host.h"
 
@@ -203,13 +204,13 @@ static IRAM_ATTR bool strip_done(async_memcpy_handle_t dma, async_memcpy_event_t
 /* In the scan task: the DMA's interrupt is then on its core and not on the game's. */
 static void strips_open(void)
 {
-    const char *value = getenv("TA_NO_STRIPS");
+    const char *value = getenv("TA_STRIPS");
     /* The driver takes a job back after it has called strip_done(): more jobs than strips. */
     const async_memcpy_config_t config = { .backlog = STRIPS * 2, .dma_burst_size = DMA_BURST };
     int i;
 
-    if (value != NULL && *value != 0 && strcmp(value, "0") != 0) {
-        ta_log("pres: no strips (TA_NO_STRIPS)");
+    if (value == NULL || *value == 0 || strcmp(value, "0") == 0) {
+        ta_log("pres: no strips (TA_STRIPS=1 turns them on)");
         return;
     }
     for (i = 0; i < 2; i++) {
