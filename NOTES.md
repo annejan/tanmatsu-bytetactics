@@ -77,13 +77,36 @@ Private port. Nothing is pushed or published until the human says so.
   -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks -fno-rtti
   -ffp-contract=off -ffunction-sections -fdata-sections -nostdinc
   -nostdinc++`, with only the port's own system headers.
-- **Two sides, one boundary:** the game side (the fork's sources and our
-  C++ library) is built for the Microsoft-ABI triple. The native side (our
-  C runtime, the host layer, SDL2, the C library) is built for the normal
-  triple. Calls between them pass only integers, pointers, `double` and
-  variable arguments, never a struct by value. Native code on i386 is
-  built with `-malign-double`, so a 64-bit member is aligned to 8 on both
-  sides.
+- **Two sides, one boundary:** the game side (the fork's sources, its
+  bit-exact library, our C++ library headers) is built for the
+  Microsoft-ABI triple. The native side (our C runtime, the host layer,
+  SDL2, the C library) is built by the platform's C compiler. Calls
+  between them pass only integers, pointers, `double` and variable
+  arguments, never a struct by value; a shared struct has no member over
+  32 bits (alignment 8 on the game side, 4 on 32-bit x86 native). The
+  rules are in `components/totala/port/ta_port.h`. The x86 native side is
+  built with `-mstackrealign`: game code keeps the stack aligned to 4 only.
+  On x86 the game side is built with `-mrtd` (stdcall by default, the
+  fork's `/Gz`), so every declaration that crosses says `__cdecl`.
+- **C runtime names:** a wrapped function is declared on the game side
+  with an assembler label `tacrt_<name>` and implemented natively; plain
+  memory and string functions (`tools/host/libc_names.txt`) link straight
+  to the platform's libc.
+- **Link (2026-12-23):** `tools/host/elf_link.py` loads the fork's
+  `tools/aliases.py` as a module, feeds it ELF objects through an adapter
+  (`tools/host/elfobj.py`, names in COFF spelling) and writes its decisions
+  with `llvm-objcopy`: renames of undefined spellings, statics made global,
+  symbols for interior names and for the 23 assembly entry points (placed
+  by disassembling the original exe, as the fork does; needs `capstone`
+  and `pefile` in `host/build/venv`), duplicates made undefined. Static
+  initialisers: all `.init_array` sections are removed; the ones the
+  original ran go into `ta_game_init_table`, which `main()` runs. Dead
+  code leaves through `--gc-sections`.
+- **Build:** `tools/host/gen_build.py` writes `host/build/pc/build.ninja`.
+- **Left out by stubs of our own:** the WebAssembly module runtime
+  (`port/rt/game/ta_modules_native.cpp` answers as `-modules=native`), the
+  movie decoder (`ta_smack_stub.cpp`; the path layer hides `*.zrb` unless
+  `TA_MOVIES=1`, because the game plays a movie whenever the file exists).
 - **Layout of the port:** `components/totala/crt/` (C headers for the game
   side and their native implementation, every non-trivial function under a
   `tacrt_` name), `components/totala/libcxx5/` (C++ library with Visual

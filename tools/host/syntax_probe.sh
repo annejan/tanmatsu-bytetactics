@@ -36,6 +36,9 @@ case "$("$CXX" --version | head -1)" in
     sysinc="${SYSINC:-$root/components/totala/libcxx5/include:$root/components/totala/crt/include}"
     IFS=: read -ra dirs <<< "$sysinc"
     for d in "${dirs[@]}"; do FLAGS+=(-isystem "$d"); done
+    # Two game files include the module loader's header, which includes
+    # wasmtime's C API headers. Only their types are used.
+    FLAGS+=(-isystem "$bt/lib/wasmloader" -isystem "$bt/third_party/wasmtime/include")
     if [ "${TARGET:-i386}" = riscv32 ]; then
         FLAGS+=(--target=riscv32-unknown-windows-msvc-elf -march=rv32imafc
                 -mabi=ilp32f -D_MSC_VER=1100)

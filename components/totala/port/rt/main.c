@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * Start of the program on the PC.
+ *
+ * The native side starts first. Then the game's own static initialisers run,
+ * from the table that tools/host/elf_link.py made: only the ones the original
+ * program ran, in its order. Then the game's entry.
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "host.h"
+#include "ta_port.h"
+
+/* Ends with a null pointer. From ta_link_gen.S. */
+extern void (*const ta_game_init_table[])(void);
+
+/* port/rt/game/ta_entry.cpp */
+int ta_game_entry(char *command_line);
+
+int main(int argc, char **argv)
+{
+    ta_sys_init(argc, argv);
+    tacrt_init();
+    ta_pres_init();
+
+    for (int i = 0; ta_game_init_table[i] != NULL; i++)
+        ta_game_init_table[i]();
+
+    /* The game writes into its command line. */
+    char *command_line = strdup(host_command_line());
+    ta_log("start: command line \"%s\"", command_line);
+    int code = ta_game_entry(command_line);
+    ta_log("the game returned %d", code);
+    ta_rt_exit(code);
+}
