@@ -222,6 +222,8 @@ Private port. Nothing is pushed or published until the human says so.
   1.3 MB, GAF picture files 5.8 MB in 38 blocks (largest 0.9 MB). The
   pictures are now the largest group, so load at first use matters there
   too.
+- **Open:** after surrendering from the paused in-game menu, the next match
+  starts with PAUSED on screen. Not known whether the original does this too.
 - `/tmp` has a user quota: test runs write to `host/build/runs`.
 
 - **If the code is too big (the human, 2026-12-23):** "we can load .so
