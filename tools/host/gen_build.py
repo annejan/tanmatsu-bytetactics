@@ -15,6 +15,7 @@ Targets: totala (default, the program), game (all game objects only).
 Environment: TA_EXE, the original TotalA.exe 3.1c (default: the Steam
 install). The link step reads the places of 23 assembly entry points from it.
 Nothing of it goes into the program.
+TA_OUT, another build folder (then: ninja -C that folder).
 
 Run the generator again when a source file is added or removed, or when an
 edit in tools/host/overlay.py changes.
@@ -32,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TA = ROOT / "components/totala"
 FORK = TA / "btm"
-OUT = ROOT / "host/build/pc"
+OUT = Path(os.environ.get("TA_OUT", ROOT / "host/build/pc")).resolve()
 # The sources that are compiled: the fork's with the port's edits (overlay.py).
 SRC = OUT / "fork"
 PYTHON = ROOT / "host/build/venv/bin/python"
