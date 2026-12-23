@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The algorithms that the containers use. A game file may define
+ * _XUTILITY_ and supply its own versions before it includes a container.
+ * Keep this list inside the list of src/network/unit_sync.cpp.
+ */
+#ifndef _XUTILITY_
+#define _XUTILITY_
+
+#include <utility>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+template<class In, class Out>
+inline Out copy(In first, In last, Out dest)
+{
+    while (first != last) {
+        *dest = *first;
+        ++dest;
+        ++first;
+    }
+    return dest;
+}
+
+/* Copies from the last element down, so the ranges may overlap upward. */
+template<class In, class Out>
+inline Out copy_backward(In first, In last, Out destEnd)
+{
+    while (first != last) {
+        --destEnd;
+        --last;
+        *destEnd = *last;
+    }
+    return destEnd;
+}
+
+template<class It, class T>
+inline void fill(It first, It last, const T& value)
+{
+    while (first != last) {
+        *first = value;
+        ++first;
+    }
+}
+
+template<class T>
+inline void swap(T& a, T& b)
+{
+    T old = a;
+    a = b;
+    b = old;
+}
+
+}
+
+#pragma pack(pop)
+
+#endif

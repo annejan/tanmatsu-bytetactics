@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * std::map over std::_Tree (see <xtree> for the layout; a map is 16
+ * bytes). The default allocator argument is allocator<T> of the mapped
+ * type, as in the 1997 library: the game names the tree type in full.
+ */
+#ifndef _MAP_
+#define _MAP_
+
+#include <functional>
+#include <xtree>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+template<class K, class T, class Pr = less<K>, class A = allocator<T> >
+class map {
+public:
+    typedef map<K, T, Pr, A> _Myt;
+    typedef pair<const K, T> value_type;
+
+    /* Takes the key out of an element. */
+    struct _Kfn : public unary_function<value_type, K> {
+        const K& operator()(const value_type& value) const { return value.first; }
+    };
+
+    typedef K key_type;
+    typedef T referent_type;
+    typedef Pr key_compare;
+    typedef A allocator_type;
+    typedef _Tree<K, value_type, _Kfn, Pr, A> _Imp;
+    typedef typename _Imp::size_type size_type;
+    typedef typename _Imp::difference_type difference_type;
+    typedef typename _Imp::reference reference;
+    typedef typename _Imp::const_reference const_reference;
+    typedef typename _Imp::iterator iterator;
+    typedef typename _Imp::const_iterator const_iterator;
+    typedef pair<iterator, bool> _Pairib;
+
+    explicit map(const Pr& pred = Pr(), const A& al = A())
+        : _Tr(pred, false, al)
+    {
+    }
+
+    iterator begin() { return _Tr.begin(); }
+    const_iterator begin() const { return _Tr.begin(); }
+    iterator end() { return _Tr.end(); }
+    const_iterator end() const { return _Tr.end(); }
+
+    size_type size() const { return _Tr.size(); }
+    bool empty() const { return _Tr.empty(); }
+
+    /* Adds the key with a default value when the map does not have it. */
+    T& operator[](const key_type& key)
+    {
+        iterator it = insert(value_type(key, T())).first;
+        return (*it).second;
+    }
+
+    _Pairib insert(const value_type& value) { return _Tr.insert(value); }
+
+    iterator erase(iterator where) { return _Tr.erase(where); }
+    iterator erase(iterator first, iterator last) { return _Tr.erase(first, last); }
+    size_type erase(const key_type& key) { return _Tr.erase(key); }
+    void clear() { _Tr.clear(); }
+
+    iterator find(const key_type& key) { return _Tr.find(key); }
+    const_iterator find(const key_type& key) const { return _Tr.find(key); }
+
+protected:
+    _Imp _Tr;
+};
+
+}
+
+#pragma pack(pop)
+
+#endif

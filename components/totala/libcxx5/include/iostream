@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * Two game files include this header and use nothing from it. There is no
+ * stream library in the port, and no object is defined here.
+ */
+#ifndef _IOSTREAM_
+#define _IOSTREAM_
+
+#pragma pack(push, 8)
+#pragma pack(pop)
+
+#endif

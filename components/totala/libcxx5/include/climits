@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+/* The C header under its C++ name. Nothing is added to namespace std. */
+#ifndef _CLIMITS_
+#define _CLIMITS_
+
+#pragma pack(push, 8)
+
+#include <limits.h>
+
+#pragma pack(pop)
+
+#endif

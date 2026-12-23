@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The algorithms the game calls. A game file may define _ALGORITHM_ and
+ * supply its own (src/units/units.cpp does, for sort). Where the order of
+ * the result is the game's business, the steps are those of the 1997
+ * library as the game's own copies show them (src/units/units.cpp,
+ * lib/bitexact/shuffle.c).
+ */
+#ifndef _ALGORITHM_
+#define _ALGORITHM_
+
+#include <iterator>
+#include <memory>
+#include <xutility>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+/* The game's sort code switches to insertion sort at this length. */
+const int _SORT_MAX = 16;
+
+template<class It, class T>
+inline It find(It first, It last, const T& value)
+{
+    while (first != last && !(*first == value))
+        ++first;
+    return first;
+}
+
+/*
+ * Keeps the elements for which pred is false, in their order, at the
+ * front, and returns the end of them. What lies behind is left as it was.
+ */
+template<class It, class Pr>
+inline It remove_if(It first, It last, Pr pred)
+{
+    It keep = first;
+    for (; first != last; ++first) {
+        if (!pred(*first)) {
+            if (keep != first)
+                *keep = *first;
+            ++keep;
+        }
+    }
+    return keep;
+}
+
+template<class It1, class It2>
+inline void iter_swap(It1 a, It2 b)
+{
+    swap(*a, *b);
+}
+
+/*
+ * The element at index d, for d = 1, 2, ..., changes place with the
+ * element at index draw(d), which must be less than d. An element so
+ * never stays where it was; the 1997 library did it this way.
+ */
+template<class It, class Fn>
+inline void random_shuffle(It first, It last, Fn& draw)
+{
+    if (first == last)
+        return;
+    ptrdiff_t index = 1;
+    for (It at = first; ++at != last; ++index)
+        iter_swap(at, first + draw(index));
+}
+
+/* The middle one of three values under pred. */
+template<class T, class Pr>
+inline T _Median(T a, T b, T c, Pr pred)
+{
+    if (pred(a, b)) {
+        if (pred(b, c))
+            return b;
+        return pred(a, c) ? c : a;
+    }
+    if (pred(a, c))
+        return a;
+    return pred(b, c) ? c : b;
+}
+
+/*
+ * Splits [first, last) around pivot and returns the split point: nothing
+ * before it is greater than pivot, nothing from it on is less. No bounds
+ * are checked: a value not less than pivot must lie in the range, and
+ * one not greater.
+ */
+template<class It, class T, class Pr>
+inline It _Unguarded_partition(It first, It last, T pivot, Pr pred)
+{
+    for (;; ++first) {
+        while (pred(*first, pivot))
+            ++first;
+        do {
+            --last;
+        } while (pred(pivot, *last));
+        if (last <= first)
+            return first;
+        iter_swap(first, last);
+    }
+}
+
+}
+
+#pragma pack(pop)
+
+#endif

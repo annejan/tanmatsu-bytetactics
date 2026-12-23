@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The allocation operators. The game defines the four global ones
+ * (src/util/operator_new.cpp); only placement new is defined here.
+ */
+#ifndef _NEW_
+#define _NEW_
+
+#include <stddef.h>
+
+#pragma pack(push, 8)
+
+void* __cdecl operator new(size_t size);
+void __cdecl operator delete(void* p);
+void* __cdecl operator new[](size_t size);
+void __cdecl operator delete[](void* p);
+
+#ifndef __PLACEMENT_NEW_INLINE
+#define __PLACEMENT_NEW_INLINE
+inline void* __cdecl operator new(size_t, void* where) { return where; }
+#endif
+
+#pragma pack(pop)
+
+#endif

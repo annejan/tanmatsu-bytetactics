@@ -1,0 +1,663 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * std::_Tree, the red-black tree under std::map, with the object layout
+ * and the node conventions of the 1997 library. The game has trees of its
+ * own that follow the same conventions and passes them to this class, so
+ * all of this is fixed:
+ *
+ * Object: +0x0 allocator (one byte), +0x1 key_compare (one byte),
+ *   +0x4 _Head, +0x8 _Multi, +0xc _Size; 16 bytes.
+ * Node: { _Left, _Parent, _Right, _Value, _Color }.
+ * _Head is a red node without a value: its _Parent is the root, its _Left
+ *   the smallest element, its _Right the largest. In an empty tree _Left
+ *   and _Right point to _Head itself. The root's _Parent is _Head.
+ * _Nil is one black node without a value, shared by every tree of one
+ *   type. It stands for "no child" and for "no root". _Nilrefs counts the
+ *   trees that use it. Its _Left and _Right are null. Nothing here writes
+ *   to it or depends on its _Parent; the game's own tree code may write
+ *   its _Parent.
+ * Node memory comes from allocator._Charalloc and values are built with
+ *   _Construct and ended with _Destroy, because a game allocator has
+ *   neither construct nor destroy.
+ */
+#ifndef _XTREE_
+#define _XTREE_
+
+#include <memory>
+#include <xutility>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+template<class K, class Ty, class Kfn, class Pr, class A>
+class _Tree {
+protected:
+    enum _Redbl { _Red, _Black };
+    struct _Node;
+    typedef _Node* _Nodeptr;
+    struct _Node {
+        _Nodeptr _Left, _Parent, _Right;
+        Ty _Value;
+        _Redbl _Color;
+    };
+
+    static const K& _Key(_Nodeptr node) { return Kfn()(node->_Value); }
+
+public:
+    typedef _Tree<K, Ty, Kfn, Pr, A> _Myt;
+    typedef K key_type;
+    typedef Ty value_type;
+    typedef typename A::size_type size_type;
+    typedef typename A::difference_type difference_type;
+    typedef Ty* _Tptr;
+    typedef const Ty* _Ctptr;
+    typedef Ty& reference;
+    typedef const Ty& const_reference;
+
+    class iterator;
+    friend class iterator;
+    class iterator : public _Bidit<Ty, difference_type> {
+    public:
+        iterator() {}
+        iterator(_Nodeptr node) : _Ptr(node) {}
+        reference operator*() const { return _Ptr->_Value; }
+        _Tptr operator->() const { return &_Ptr->_Value; }
+        iterator& operator++()
+        {
+            _Inc();
+            return *this;
+        }
+        iterator operator++(int)
+        {
+            iterator old = *this;
+            _Inc();
+            return old;
+        }
+        iterator& operator--()
+        {
+            _Dec();
+            return *this;
+        }
+        iterator operator--(int)
+        {
+            iterator old = *this;
+            _Dec();
+            return old;
+        }
+        bool operator==(const iterator& other) const { return _Ptr == other._Ptr; }
+        bool operator!=(const iterator& other) const { return _Ptr != other._Ptr; }
+
+        /* To the next element in key order; from the largest to _Head. */
+        void _Inc()
+        {
+            if (_Ptr->_Right != _Nil) {
+                _Ptr = _Min(_Ptr->_Right);
+            } else {
+                _Nodeptr up = _Ptr->_Parent;
+                while (_Ptr == up->_Right) {
+                    _Ptr = up;
+                    up = up->_Parent;
+                }
+                /* Not true only when the root is the largest element. */
+                if (_Ptr->_Right != up)
+                    _Ptr = up;
+            }
+        }
+
+        /* To the previous element; from _Head to the largest. */
+        void _Dec()
+        {
+            if (_Ptr->_Color == _Red && _Ptr->_Parent->_Parent == _Ptr) {
+                _Ptr = _Ptr->_Right;
+            } else if (_Ptr->_Left != _Nil) {
+                _Ptr = _Max(_Ptr->_Left);
+            } else {
+                _Nodeptr up = _Ptr->_Parent;
+                while (_Ptr == up->_Left) {
+                    _Ptr = up;
+                    up = up->_Parent;
+                }
+                _Ptr = up;
+            }
+        }
+
+        _Nodeptr _Mynode() const { return _Ptr; }
+
+    protected:
+        _Nodeptr _Ptr;
+    };
+
+    class const_iterator;
+    friend class const_iterator;
+    class const_iterator : public _Bidit<Ty, difference_type> {
+    public:
+        const_iterator() {}
+        const_iterator(_Nodeptr node) : _It(node) {}
+        const_iterator(const iterator& other) : _It(other) {}
+        const_reference operator*() const { return *_It; }
+        _Ctptr operator->() const { return &*_It; }
+        const_iterator& operator++()
+        {
+            ++_It;
+            return *this;
+        }
+        const_iterator operator++(int)
+        {
+            const_iterator old = *this;
+            ++_It;
+            return old;
+        }
+        const_iterator& operator--()
+        {
+            --_It;
+            return *this;
+        }
+        const_iterator operator--(int)
+        {
+            const_iterator old = *this;
+            --_It;
+            return old;
+        }
+        bool operator==(const const_iterator& other) const { return _It == other._It; }
+        bool operator!=(const const_iterator& other) const { return _It != other._It; }
+        _Nodeptr _Mynode() const { return _It._Mynode(); }
+
+    protected:
+        iterator _It;
+    };
+
+    typedef pair<iterator, bool> _Pairib;
+
+    explicit _Tree(const Pr& pred, bool multi = true, const A& al = A())
+        : allocator(al), key_compare(pred), _Multi(multi)
+    {
+        _Init();
+    }
+
+    _Tree(const _Myt& other)
+        : allocator(other.allocator), key_compare(other.key_compare), _Multi(other._Multi)
+    {
+        _Init();
+        _Copy(other);
+    }
+
+    ~_Tree()
+    {
+        clear();
+        _Freenode(_Head);
+        _Head = 0;
+        _Size = 0;
+        if (--_Nilrefs == 0) {
+            _Freenode(_Nil);
+            _Nil = 0;
+        }
+    }
+
+    _Myt& operator=(const _Myt& other)
+    {
+        if (this != &other) {
+            clear();
+            key_compare = other.key_compare;
+            _Copy(other);
+        }
+        return *this;
+    }
+
+    iterator begin() { return iterator(_Lmost()); }
+    const_iterator begin() const { return const_iterator(_Lmost()); }
+    iterator end() { return iterator(_Head); }
+    const_iterator end() const { return const_iterator(_Head); }
+
+    size_type size() const { return _Size; }
+    bool empty() const { return size() == 0; }
+
+    /*
+     * second is false, and nothing is added, when the tree holds unique
+     * keys and already has this one; first is then the element found.
+     * An equal key in a tree of duplicates goes after the ones present.
+     */
+    _Pairib insert(const value_type& value)
+    {
+        const K& key = Kfn()(value);
+        _Nodeptr parent = _Head;
+        bool left = true;
+        for (_Nodeptr node = _Root(); node != _Nil;) {
+            parent = node;
+            left = key_compare(key, _Key(node));
+            node = left ? node->_Left : node->_Right;
+        }
+        if (!_Multi) {
+            /* Only the element just before the new place can be equal. */
+            iterator before(parent);
+            bool any = true;
+            if (left) {
+                if (parent == _Head || parent == _Lmost())
+                    any = false;
+                else
+                    --before;
+            }
+            if (any && !key_compare(_Key(before._Mynode()), key))
+                return _Pairib(before, false);
+        }
+        return _Pairib(_Insert(_Nil, parent, value), true);
+    }
+
+    /* Returns the element after the one removed. */
+    iterator erase(iterator where)
+    {
+        _Nodeptr gone = (where++)._Mynode();
+        _Nodeptr moved = gone;  /* the node that leaves its place */
+        _Nodeptr child;         /* what takes that place; may be _Nil */
+        _Nodeptr childParent;   /* the parent of that place afterwards */
+
+        if (gone->_Left == _Nil) {
+            child = gone->_Right;
+        } else if (gone->_Right == _Nil) {
+            child = gone->_Left;
+        } else {
+            moved = _Min(gone->_Right);
+            child = moved->_Right;
+        }
+
+        if (moved == gone) {
+            /* At most one child: it takes the place of the node. */
+            childParent = gone->_Parent;
+            if (child != _Nil)
+                child->_Parent = childParent;
+            if (_Root() == gone)
+                _Root() = child;
+            else if (childParent->_Left == gone)
+                childParent->_Left = child;
+            else
+                childParent->_Right = child;
+            if (_Lmost() == gone)
+                _Lmost() = child == _Nil ? childParent : _Min(child);
+            if (_Rmost() == gone)
+                _Rmost() = child == _Nil ? childParent : _Max(child);
+        } else {
+            /* Two children: the next element takes the place of the node. */
+            gone->_Left->_Parent = moved;
+            moved->_Left = gone->_Left;
+            if (moved == gone->_Right) {
+                childParent = moved;
+            } else {
+                childParent = moved->_Parent;
+                if (child != _Nil)
+                    child->_Parent = childParent;
+                childParent->_Left = child;
+                moved->_Right = gone->_Right;
+                gone->_Right->_Parent = moved;
+            }
+            if (_Root() == gone)
+                _Root() = moved;
+            else if (gone->_Parent->_Left == gone)
+                gone->_Parent->_Left = moved;
+            else
+                gone->_Parent->_Right = moved;
+            moved->_Parent = gone->_Parent;
+            _Redbl color = moved->_Color;
+            moved->_Color = gone->_Color;
+            gone->_Color = color;
+        }
+
+        /* gone->_Color is now the colour that left the tree. */
+        if (gone->_Color == _Black)
+            _Fixerase(child, childParent);
+
+        _Destval(&gone->_Value);
+        _Freenode(gone);
+        --_Size;
+        return where;
+    }
+
+    iterator erase(iterator first, iterator last)
+    {
+        while (first != last)
+            erase(first++);
+        return first;
+    }
+
+    /* Returns the number of elements removed. */
+    size_type erase(const K& key)
+    {
+        iterator first = lower_bound(key);
+        iterator last = upper_bound(key);
+        size_type count = 0;
+        while (first != last) {
+            erase(first++);
+            ++count;
+        }
+        return count;
+    }
+
+    void clear()
+    {
+        _Erase(_Root());
+        _Root() = _Nil;
+        _Lmost() = _Head;
+        _Rmost() = _Head;
+        _Size = 0;
+    }
+
+    iterator find(const K& key)
+    {
+        iterator it = lower_bound(key);
+        return it == end() || key_compare(key, _Key(it._Mynode())) ? end() : it;
+    }
+
+    const_iterator find(const K& key) const
+    {
+        const_iterator it(_Lbound(key));
+        return it == end() || key_compare(key, _Key(it._Mynode())) ? end() : it;
+    }
+
+    /* The first element whose key is not less than key. */
+    iterator lower_bound(const K& key) { return iterator(_Lbound(key)); }
+
+    /* The first element whose key is greater than key. */
+    iterator upper_bound(const K& key) { return iterator(_Ubound(key)); }
+
+protected:
+    /* Fills this empty tree with copies of other's elements, same shape. */
+    void _Copy(const _Myt& other)
+    {
+        _Root() = _Copy(other._Root(), _Head);
+        _Size = other.size();
+        if (_Root() != _Nil) {
+            _Lmost() = _Min(_Root());
+            _Rmost() = _Max(_Root());
+        } else {
+            _Lmost() = _Head;
+            _Rmost() = _Head;
+        }
+    }
+
+    _Nodeptr _Copy(_Nodeptr from, _Nodeptr parent)
+    {
+        if (from == _Nil)
+            return _Nil;
+        _Nodeptr node = _Buynode(parent, from->_Color);
+        _Consval(&node->_Value, from->_Value);
+        node->_Left = _Copy(from->_Left, node);
+        node->_Right = _Copy(from->_Right, node);
+        return node;
+    }
+
+    /* Frees a whole subtree without rebalancing. */
+    void _Erase(_Nodeptr node)
+    {
+        while (node != _Nil) {
+            _Nodeptr left = node->_Left;
+            _Erase(node->_Right);
+            _Destval(&node->_Value);
+            _Freenode(node);
+            node = left;
+        }
+    }
+
+    void _Init()
+    {
+        if (_Nil == 0) {
+            _Nil = _Buynode(0, _Black);
+            _Nil->_Left = 0;
+            _Nil->_Right = 0;
+        }
+        ++_Nilrefs;
+        _Head = _Buynode(_Nil, _Red);
+        _Size = 0;
+        _Lmost() = _Head;
+        _Rmost() = _Head;
+    }
+
+    /*
+     * Adds value as a child of parent. It goes to the left when parent is
+     * _Head, when forceLeft is not _Nil, or when its key is less than
+     * parent's; else to the right.
+     */
+    iterator _Insert(_Nodeptr forceLeft, _Nodeptr parent, const Ty& value)
+    {
+        _Nodeptr node = _Buynode(parent, _Red);
+        node->_Left = _Nil;
+        node->_Right = _Nil;
+        _Consval(&node->_Value, value);
+        ++_Size;
+
+        if (parent == _Head) {
+            _Root() = node;
+            _Lmost() = node;
+            _Rmost() = node;
+        } else if (forceLeft != _Nil || key_compare(Kfn()(value), _Key(parent))) {
+            parent->_Left = node;
+            if (parent == _Lmost())
+                _Lmost() = node;
+        } else {
+            parent->_Right = node;
+            if (parent == _Rmost())
+                _Rmost() = node;
+        }
+
+        /* No red node may have a red parent. */
+        _Nodeptr at = node;
+        while (at != _Root() && at->_Parent->_Color == _Red) {
+            _Nodeptr up = at->_Parent;
+            _Nodeptr top = up->_Parent;
+            if (up == top->_Left) {
+                _Nodeptr other = top->_Right;
+                if (other->_Color == _Red) {
+                    up->_Color = _Black;
+                    other->_Color = _Black;
+                    top->_Color = _Red;
+                    at = top;
+                } else {
+                    if (at == up->_Right) {
+                        _Lrotate(up);
+                        up = at;
+                    }
+                    up->_Color = _Black;
+                    top->_Color = _Red;
+                    _Rrotate(top);
+                    break;
+                }
+            } else {
+                _Nodeptr other = top->_Left;
+                if (other->_Color == _Red) {
+                    up->_Color = _Black;
+                    other->_Color = _Black;
+                    top->_Color = _Red;
+                    at = top;
+                } else {
+                    if (at == up->_Left) {
+                        _Rrotate(up);
+                        up = at;
+                    }
+                    up->_Color = _Black;
+                    top->_Color = _Red;
+                    _Lrotate(top);
+                    break;
+                }
+            }
+        }
+        _Root()->_Color = _Black;
+        return iterator(node);
+    }
+
+    /*
+     * After a black node left the place that child now has under parent:
+     * give every path the same number of black nodes again.
+     */
+    void _Fixerase(_Nodeptr child, _Nodeptr parent)
+    {
+        while (child != _Root() && child->_Color == _Black) {
+            if (child == parent->_Left) {
+                _Nodeptr other = parent->_Right;
+                if (other->_Color == _Red) {
+                    other->_Color = _Black;
+                    parent->_Color = _Red;
+                    _Lrotate(parent);
+                    other = parent->_Right;
+                }
+                if (other->_Left->_Color == _Black && other->_Right->_Color == _Black) {
+                    other->_Color = _Red;
+                    child = parent;
+                    parent = parent->_Parent;
+                } else {
+                    if (other->_Right->_Color == _Black) {
+                        other->_Left->_Color = _Black;
+                        other->_Color = _Red;
+                        _Rrotate(other);
+                        other = parent->_Right;
+                    }
+                    other->_Color = parent->_Color;
+                    parent->_Color = _Black;
+                    other->_Right->_Color = _Black;
+                    _Lrotate(parent);
+                    return;
+                }
+            } else {
+                _Nodeptr other = parent->_Left;
+                if (other->_Color == _Red) {
+                    other->_Color = _Black;
+                    parent->_Color = _Red;
+                    _Rrotate(parent);
+                    other = parent->_Left;
+                }
+                if (other->_Right->_Color == _Black && other->_Left->_Color == _Black) {
+                    other->_Color = _Red;
+                    child = parent;
+                    parent = parent->_Parent;
+                } else {
+                    if (other->_Left->_Color == _Black) {
+                        other->_Right->_Color = _Black;
+                        other->_Color = _Red;
+                        _Lrotate(other);
+                        other = parent->_Left;
+                    }
+                    other->_Color = parent->_Color;
+                    parent->_Color = _Black;
+                    other->_Left->_Color = _Black;
+                    _Rrotate(parent);
+                    return;
+                }
+            }
+        }
+        if (child != _Nil)
+            child->_Color = _Black;
+    }
+
+    _Nodeptr _Lbound(const K& key) const
+    {
+        _Nodeptr found = _Head;
+        for (_Nodeptr node = _Root(); node != _Nil;) {
+            if (key_compare(_Key(node), key)) {
+                node = node->_Right;
+            } else {
+                found = node;
+                node = node->_Left;
+            }
+        }
+        return found;
+    }
+
+    _Nodeptr _Ubound(const K& key) const
+    {
+        _Nodeptr found = _Head;
+        for (_Nodeptr node = _Root(); node != _Nil;) {
+            if (key_compare(key, _Key(node))) {
+                found = node;
+                node = node->_Left;
+            } else {
+                node = node->_Right;
+            }
+        }
+        return found;
+    }
+
+    _Nodeptr& _Lmost() const { return _Head->_Left; }
+    _Nodeptr& _Rmost() const { return _Head->_Right; }
+    _Nodeptr& _Root() const { return _Head->_Parent; }
+
+    /* The right child of node goes up, node becomes its left child. */
+    void _Lrotate(_Nodeptr node)
+    {
+        _Nodeptr up = node->_Right;
+        node->_Right = up->_Left;
+        if (up->_Left != _Nil)
+            up->_Left->_Parent = node;
+        up->_Parent = node->_Parent;
+        if (node == _Root())
+            _Root() = up;
+        else if (node == node->_Parent->_Left)
+            node->_Parent->_Left = up;
+        else
+            node->_Parent->_Right = up;
+        up->_Left = node;
+        node->_Parent = up;
+    }
+
+    /* The left child of node goes up, node becomes its right child. */
+    void _Rrotate(_Nodeptr node)
+    {
+        _Nodeptr up = node->_Left;
+        node->_Left = up->_Right;
+        if (up->_Right != _Nil)
+            up->_Right->_Parent = node;
+        up->_Parent = node->_Parent;
+        if (node == _Root())
+            _Root() = up;
+        else if (node == node->_Parent->_Right)
+            node->_Parent->_Right = up;
+        else
+            node->_Parent->_Left = up;
+        up->_Right = node;
+        node->_Parent = up;
+    }
+
+    static _Nodeptr _Max(_Nodeptr node)
+    {
+        while (node->_Right != _Nil)
+            node = node->_Right;
+        return node;
+    }
+
+    static _Nodeptr _Min(_Nodeptr node)
+    {
+        while (node->_Left != _Nil)
+            node = node->_Left;
+        return node;
+    }
+
+    /* A node with its parent and colour set, and nothing else. */
+    _Nodeptr _Buynode(_Nodeptr parent, _Redbl color)
+    {
+        _Nodeptr node = (_Nodeptr)allocator._Charalloc(1 * sizeof(_Node));
+        node->_Parent = parent;
+        node->_Color = color;
+        return node;
+    }
+
+    void _Consval(_Tptr where, const Ty& value) { _Construct(where, value); }
+    void _Destval(_Tptr where) { _Destroy(where); }
+    void _Freenode(_Nodeptr node) { allocator.deallocate(node, 1); }
+
+    A allocator;
+    Pr key_compare;
+    _Nodeptr _Head;
+    bool _Multi;
+    size_type _Size;
+
+    static _Nodeptr _Nil;
+    static size_t _Nilrefs;
+};
+
+template<class K, class Ty, class Kfn, class Pr, class A>
+typename _Tree<K, Ty, Kfn, Pr, A>::_Nodeptr _Tree<K, Ty, Kfn, Pr, A>::_Nil = 0;
+
+template<class K, class Ty, class Kfn, class Pr, class A>
+size_t _Tree<K, Ty, Kfn, Pr, A>::_Nilrefs = 0;
+
+}
+
+#pragma pack(pop)
+
+#endif

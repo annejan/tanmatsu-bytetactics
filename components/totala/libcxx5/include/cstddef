@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+/* The C header under its C++ name. Nothing is added to namespace std. */
+#ifndef _CSTDDEF_
+#define _CSTDDEF_
+
+#pragma pack(push, 8)
+
+#include <stddef.h>
+
+#pragma pack(pop)
+
+#endif

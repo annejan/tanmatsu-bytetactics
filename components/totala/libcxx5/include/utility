@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: MIT */
+/* std::pair, the iterator tags and the helpers that classify an iterator. */
+#ifndef _UTILITY_
+#define _UTILITY_
+
+#include <stddef.h>
+#include <yvals.h>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+template<class T1, class T2>
+struct pair {
+    typedef T1 first_type;
+    typedef T2 second_type;
+
+    pair() : first(T1()), second(T2()) {}
+    pair(const T1& a, const T2& b) : first(a), second(b) {}
+
+    T1 first;
+    T2 second;
+};
+
+struct input_iterator_tag {};
+struct output_iterator_tag {};
+struct forward_iterator_tag : public input_iterator_tag {};
+struct bidirectional_iterator_tag : public forward_iterator_tag {};
+struct random_access_iterator_tag : public bidirectional_iterator_tag {};
+
+/* Base of an iterator class: category, value type, distance type. */
+template<class C, class T, class D = ptrdiff_t>
+struct iterator {
+    typedef C iterator_category;
+    typedef T value_type;
+    typedef D distance_type;
+};
+
+template<class T, class D>
+struct _Bidit : public iterator<bidirectional_iterator_tag, T, D> {};
+
+/* A null pointer whose type is the value type of a pointer iterator. */
+template<class T>
+inline T* _Val_type(const T*)
+{
+    return (T*)0;
+}
+
+}
+
+#pragma pack(pop)
+
+#endif

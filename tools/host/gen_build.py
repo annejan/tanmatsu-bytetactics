@@ -46,12 +46,12 @@ GAME_COMMON = (
 GAME_CC = "-mno-sse -mrtd"
 # The fork compiles its bit-exact library for SSE2 and with the C convention.
 BITEXACT_CC = "-msse2 -mfpmath=sse"
-CXX = f"-std=gnu++14 -fno-rtti -fno-exceptions -Xclang -fno-assume-sane-operator-new -include {TA}/port/rt/ta_prefix.h"
+CXX = f"-std=gnu++14 -fno-rtti -fno-exceptions -fno-sized-deallocation -Xclang -fno-assume-sane-operator-new -include {TA}/port/rt/ta_prefix.h"
 NATIVE = (
     "-m32 -std=gnu11 -O2 -g -fno-pie -mstackrealign -Wall -Wextra -D_GNU_SOURCE -D_REENTRANT "
     f"-I{TA}/port -I{TA}/port/host_common -I{TA}/port/host_audio -I{TA}/port/host_sdl -I{TA}/crt/src "
-    f"-I{FORK}/interfaces -I{FORK} -I/usr/include/SDL2")
-LIBS = "-lSDL2 -lz -lm -lpthread -ldl"
+    f"-iquote {FORK}/interfaces -iquote {FORK} -I/usr/include/SDL2")
+LIBS = "-l:libSDL2-2.0.so.0 -lz -lm -lpthread -ldl"
 
 BITEXACT = ["sqrt", "ftol", "ext", "dd", "rand", "hypot", "acos", "strtof", "qsort", "shuffle", "fixed_trig",
             "explosions"]
@@ -121,6 +121,8 @@ def main() -> None:
         n.append(f"build {esc(obj)}: gamecxx {esc(FORK / src)}")
         if src in routed:
             n.append(f"  extra = -include {FORK}/cmake/bitexact/route.h")
+        if src.endswith("/guids.cpp"):
+            n.append(f"  extra = -include {TA}/port/rt/game/ta_guid.h")
     n.append("")
 
     bx_objs = []
@@ -150,14 +152,15 @@ def main() -> None:
     n.append("")
 
     (OUT / "objs.list").write_text("".join(f"{OUT / o}\t{s}\n" for o, s in game_objs))
-    (OUT / "alias.list").write_text("".join(f"{OUT / o}\t{s}\n" for o, s in game_objs) + f"{OUT}/obj/extra_data.o\t\n")
+    (OUT / "alias.list").write_text("".join(f"{OUT / o}\t{s}\n" for o, s in game_objs) + f"{OUT}/obj/extra_data.o\t\n"
+                                   + "".join(f"{OUT / o}\t\n" for o in rt_game))
     all_game = " ".join(esc(o) for o, _ in game_objs)
-    libs_side = " ".join(native_objs + bx_objs + rt_game)
+    libs_side = " ".join(native_objs + bx_objs)
     n += [f"build gen/extra_data.cpp: extra {all_game} | {ROOT}/tools/host/elf_link.py {ROOT}/tools/host/elfobj.py",
           f"  list = {OUT}/objs.list",
           "build obj/extra_data.o: gamecxx gen/extra_data.cpp",
           f"build natives.txt: names {libs_side} | {ROOT}/tools/host/libc_names.txt",
-          f"build link/objects.rsp link/ta_link_gen.S: prep {all_game} obj/extra_data.o | natives.txt "
+          f"build link/objects.rsp link/ta_link_gen.S: prep {all_game} obj/extra_data.o {' '.join(rt_game)} | natives.txt "
           f"{ROOT}/tools/host/elf_link.py {ROOT}/tools/host/elfobj.py",
           f"  list = {OUT}/alias.list", "  natives = natives.txt", "  dir = link",
           "build link/ta_link_gen.o: gameas link/ta_link_gen.S",

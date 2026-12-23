@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * One game file includes this header and uses no set. Only the headers
+ * that the 1997 <set> brought with it are here.
+ */
+#ifndef _SET_
+#define _SET_
+
+#pragma pack(push, 8)
+
+#include <functional>
+#include <xtree>
+
+#pragma pack(pop)
+
+#endif

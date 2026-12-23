@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * std::allocator and the three helpers under it. Memory comes from the
+ * game's operator new and goes back to its operator delete.
+ */
+#ifndef _XMEMORY_
+#define _XMEMORY_
+
+#include <new>
+#include <utility>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+/* Room for count objects, not constructed. A negative count asks for 0. */
+template<class T>
+inline T* _Allocate(ptrdiff_t count, T*)
+{
+    if (count < 0)
+        count = 0;
+    return (T*)operator new((size_t)count * sizeof(T));
+}
+
+/* The game adds overloads of these two for its own types. */
+template<class T1, class T2>
+inline void _Construct(T1* where, const T2& value)
+{
+    new ((void*)where) T1(value);
+}
+
+template<class T>
+inline void _Destroy(T* where)
+{
+    where->~T();
+}
+
+template<class T>
+class allocator {
+public:
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    typedef T* pointer;
+    typedef const T* const_pointer;
+    typedef T& reference;
+    typedef const T& const_reference;
+    typedef T value_type;
+
+    pointer allocate(size_type count, const void*)
+    {
+        return _Allocate((difference_type)count, (pointer)0);
+    }
+
+    /*
+     * Bytes for a list or tree node. Containers call it by this name on the
+     * allocator object they hold: src/debug/debug_lib.cpp renames the token
+     * to reach its own allocator.
+     */
+    char* _Charalloc(size_type bytes)
+    {
+        return _Allocate((difference_type)bytes, (char*)0);
+    }
+
+    void deallocate(void* p, size_type) { operator delete(p); }
+    void construct(pointer where, const T& value) { _Construct(where, value); }
+    void destroy(pointer where) { _Destroy(where); }
+
+    size_type max_size() const
+    {
+        size_type n = (size_type)(-1) / sizeof(T);
+        return 0 < n ? n : 1;
+    }
+};
+
+}
+
+#pragma pack(pop)
+
+#endif

@@ -1,0 +1,212 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * std::list with the object layout of the 1997 library:
+ *   +0x0 the allocator (empty, one byte), +0x4 _Head, +0x8 _Size; 12 bytes.
+ * _Head is a node without a value that closes the ring: its _Next is the
+ * first element and its _Prev the last. A node is { _Next, _Prev, _Value }.
+ */
+#ifndef _LIST_
+#define _LIST_
+
+#include <memory>
+#include <xutility>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+template<class T, class A = allocator<T> >
+class list {
+protected:
+    struct _Node;
+    typedef _Node* _Nodeptr;
+    struct _Node {
+        _Nodeptr _Next, _Prev;
+        T _Value;
+    };
+
+public:
+    typedef list<T, A> _Myt;
+    typedef A allocator_type;
+    typedef typename A::size_type size_type;
+    typedef typename A::difference_type difference_type;
+    typedef typename A::pointer _Tptr;
+    typedef typename A::const_pointer _Ctptr;
+    typedef typename A::reference reference;
+    typedef typename A::const_reference const_reference;
+    typedef typename A::value_type value_type;
+
+    class iterator : public _Bidit<T, difference_type> {
+    public:
+        iterator() {}
+        iterator(_Nodeptr node) : _Ptr(node) {}
+        reference operator*() const { return _Ptr->_Value; }
+        _Tptr operator->() const { return &_Ptr->_Value; }
+        iterator& operator++()
+        {
+            _Ptr = _Ptr->_Next;
+            return *this;
+        }
+        iterator operator++(int)
+        {
+            iterator old = *this;
+            _Ptr = _Ptr->_Next;
+            return old;
+        }
+        iterator& operator--()
+        {
+            _Ptr = _Ptr->_Prev;
+            return *this;
+        }
+        iterator operator--(int)
+        {
+            iterator old = *this;
+            _Ptr = _Ptr->_Prev;
+            return old;
+        }
+        bool operator==(const iterator& other) const { return _Ptr == other._Ptr; }
+        bool operator!=(const iterator& other) const { return _Ptr != other._Ptr; }
+        _Nodeptr _Mynode() const { return _Ptr; }
+
+    protected:
+        _Nodeptr _Ptr;
+    };
+
+    class const_iterator : public _Bidit<T, difference_type> {
+    public:
+        const_iterator() {}
+        const_iterator(_Nodeptr node) : _Ptr(node) {}
+        const_iterator(const iterator& other) : _Ptr(other._Mynode()) {}
+        const_reference operator*() const { return _Ptr->_Value; }
+        _Ctptr operator->() const { return &_Ptr->_Value; }
+        const_iterator& operator++()
+        {
+            _Ptr = _Ptr->_Next;
+            return *this;
+        }
+        const_iterator operator++(int)
+        {
+            const_iterator old = *this;
+            _Ptr = _Ptr->_Next;
+            return old;
+        }
+        const_iterator& operator--()
+        {
+            _Ptr = _Ptr->_Prev;
+            return *this;
+        }
+        const_iterator operator--(int)
+        {
+            const_iterator old = *this;
+            _Ptr = _Ptr->_Prev;
+            return old;
+        }
+        bool operator==(const const_iterator& other) const { return _Ptr == other._Ptr; }
+        bool operator!=(const const_iterator& other) const { return _Ptr != other._Ptr; }
+        _Nodeptr _Mynode() const { return _Ptr; }
+
+    protected:
+        _Nodeptr _Ptr;
+    };
+
+    explicit list(const A& al = A())
+        : allocator(al), _Head(_Buynode()), _Size(0)
+    {
+    }
+
+    list(const _Myt& other)
+        : allocator(other.allocator), _Head(_Buynode()), _Size(0)
+    {
+        for (const_iterator it = other.begin(); it != other.end(); ++it)
+            push_back(*it);
+    }
+
+    ~list()
+    {
+        erase(begin(), end());
+        _Freenode(_Head);
+        _Head = 0;
+        _Size = 0;
+    }
+
+    /* Assigns over the elements both have, then trims or appends. */
+    _Myt& operator=(const _Myt& other)
+    {
+        if (this != &other) {
+            iterator to = begin();
+            const_iterator from = other.begin();
+            for (; to != end() && from != other.end(); ++to, ++from)
+                *to = *from;
+            erase(to, end());
+            for (; from != other.end(); ++from)
+                push_back(*from);
+        }
+        return *this;
+    }
+
+    iterator begin() { return iterator(_Head->_Next); }
+    const_iterator begin() const { return const_iterator(_Head->_Next); }
+    iterator end() { return iterator(_Head); }
+    const_iterator end() const { return const_iterator(_Head); }
+
+    size_type size() const { return _Size; }
+    bool empty() const { return size() == 0; }
+
+    reference front() { return *begin(); }
+
+    void pop_front() { erase(begin()); }
+    void push_back(const T& value) { insert(end(), value); }
+
+    /* Puts value before where. No iterator loses its element. */
+    iterator insert(iterator where, const T& value)
+    {
+        _Nodeptr next = where._Mynode();
+        _Nodeptr node = _Buynode(next, next->_Prev);
+        next->_Prev->_Next = node;
+        next->_Prev = node;
+        allocator.construct(&node->_Value, value);
+        ++_Size;
+        return iterator(node);
+    }
+
+    /* Returns the element after the one removed. */
+    iterator erase(iterator where)
+    {
+        _Nodeptr node = (where++)._Mynode();
+        node->_Prev->_Next = node->_Next;
+        node->_Next->_Prev = node->_Prev;
+        allocator.destroy(&node->_Value);
+        _Freenode(node);
+        --_Size;
+        return where;
+    }
+
+    iterator erase(iterator first, iterator last)
+    {
+        while (first != last)
+            erase(first++);
+        return first;
+    }
+
+protected:
+    /* A node linked to the two given, or to itself when they are null. */
+    _Nodeptr _Buynode(_Nodeptr next = 0, _Nodeptr prev = 0)
+    {
+        _Nodeptr node = (_Nodeptr)allocator._Charalloc(1 * sizeof(_Node));
+        node->_Next = next != 0 ? next : node;
+        node->_Prev = prev != 0 ? prev : node;
+        return node;
+    }
+
+    void _Freenode(_Nodeptr node) { allocator.deallocate(node, 1); }
+
+    A allocator;
+    _Nodeptr _Head;
+    size_type _Size;
+};
+
+}
+
+#pragma pack(pop)
+
+#endif

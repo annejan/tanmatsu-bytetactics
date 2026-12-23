@@ -1,0 +1,266 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * std::vector with the object layout and the growth rules of the 1997
+ * library, which the game depends on:
+ *   +0x0 the allocator (empty, one byte), +0x4 _First, +0x8 _Last,
+ *   +0xc _End; 16 bytes. An empty vector that never held anything has
+ *   three null pointers.
+ *   Growing for m more elements gives capacity size + max(size, m).
+ * Game classes derive from vector and use the protected members by name.
+ */
+#ifndef _VECTOR_
+#define _VECTOR_
+
+#include <memory>
+#include <xutility>
+#include <tacxx.h>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+template<class T, class A = allocator<T> >
+class vector {
+public:
+    typedef vector<T, A> _Myt;
+    typedef A allocator_type;
+    typedef typename A::size_type size_type;
+    typedef typename A::difference_type difference_type;
+    typedef typename A::pointer _Tptr;
+    typedef typename A::const_pointer _Ctptr;
+    typedef typename A::reference reference;
+    typedef typename A::const_reference const_reference;
+    typedef typename A::value_type value_type;
+    typedef _Tptr iterator;
+    typedef _Ctptr const_iterator;
+
+    explicit vector(const A& al = A())
+        : allocator(al), _First(0), _Last(0), _End(0)
+    {
+    }
+
+    explicit vector(size_type count, const T& value = T(), const A& al = A())
+        : allocator(al)
+    {
+        _First = allocator.allocate(count, (void*)0);
+        _Ufill(_First, count, value);
+        _Last = _First + count;
+        _End = _Last;
+    }
+
+    vector(const _Myt& other)
+        : allocator(other.allocator)
+    {
+        _First = allocator.allocate(other.size(), (void*)0);
+        _Last = _Ucopy(other.begin(), other.end(), _First);
+        _End = _Last;
+    }
+
+    ~vector()
+    {
+        _Destroy(_First, _Last);
+        allocator.deallocate(_First, _End - _First);
+        _First = 0;
+        _Last = 0;
+        _End = 0;
+    }
+
+    _Myt& operator=(const _Myt& other)
+    {
+        if (this == &other)
+            return *this;
+        size_type count = other.size();
+        if (count <= size()) {
+            /* Assign over the front, destroy what is left over. */
+            iterator rest = copy(other.begin(), other.end(), _First);
+            _Destroy(rest, _Last);
+            _Last = _First + count;
+        } else if (count <= capacity()) {
+            /* Assign over what exists, construct the rest in place. */
+            const_iterator mid = other.begin() + size();
+            copy(other.begin(), mid, _First);
+            _Ucopy(mid, other.end(), _Last);
+            _Last = _First + count;
+        } else {
+            /* New storage of exactly the source's size. */
+            _Destroy(_First, _Last);
+            allocator.deallocate(_First, _End - _First);
+            _First = allocator.allocate(count, (void*)0);
+            _Last = _Ucopy(other.begin(), other.end(), _First);
+            _End = _Last;
+        }
+        return *this;
+    }
+
+    /* Capacity becomes exactly count when it was less. */
+    void reserve(size_type count)
+    {
+        if (capacity() < count) {
+            iterator fresh = allocator.allocate(count, (void*)0);
+            _Ucopy(_First, _Last, fresh);
+            _Destroy(_First, _Last);
+            allocator.deallocate(_First, _End - _First);
+            _End = fresh + count;
+            _Last = fresh + size();
+            _First = fresh;
+        }
+    }
+
+    size_type capacity() const { return _First == 0 ? 0 : _End - _First; }
+
+    iterator begin() { return _First; }
+    const_iterator begin() const { return (const_iterator)_First; }
+    iterator end() { return _Last; }
+    const_iterator end() const { return (const_iterator)_Last; }
+
+    void resize(size_type count, const T& value = T())
+    {
+        if (size() < count)
+            insert(end(), count - size(), value);
+        else if (count < size())
+            erase(begin() + count, end());
+    }
+
+    size_type size() const { return _First == 0 ? 0 : _Last - _First; }
+    bool empty() const { return size() == 0; }
+
+    reference at(size_type pos)
+    {
+        if (size() <= pos)
+            _Xran();
+        return *(begin() + pos);
+    }
+
+    const_reference operator[](size_type pos) const { return *(begin() + pos); }
+    reference operator[](size_type pos) { return *(begin() + pos); }
+    reference front() { return *begin(); }
+    reference back() { return *(end() - 1); }
+
+    void push_back(const T& value) { insert(end(), value); }
+    void pop_back() { erase(end() - 1); }
+
+    void assign(const_iterator first, const_iterator last)
+    {
+        erase(begin(), end());
+        insert(begin(), first, last);
+    }
+
+    iterator insert(iterator where, const T& value)
+    {
+        size_type offset = where - begin();
+        insert(where, 1, value);
+        return begin() + offset;
+    }
+
+    void insert(iterator where, size_type count, const T& value)
+    {
+        if ((size_type)(_End - _Last) < count) {
+            /* No room: move everything to new storage. */
+            size_type old = size();
+            size_type room = old + (count < old ? old : count);
+            iterator fresh = allocator.allocate(room, (void*)0);
+            iterator gap = _Ucopy(_First, where, fresh);
+            _Ufill(gap, count, value);
+            _Ucopy(where, _Last, gap + count);
+            _Destroy(_First, _Last);
+            allocator.deallocate(_First, _End - _First);
+            _End = fresh + room;
+            _Last = fresh + old + count;
+            _First = fresh;
+        } else if ((size_type)(_Last - where) < count) {
+            /* The new elements reach past the old end. */
+            size_type tail = _Last - where;
+            _Ucopy(where, _Last, where + count);
+            _Ufill(_Last, count - tail, value);
+            fill(where, _Last, value);
+            _Last += count;
+        } else if (0 < count) {
+            /* The new elements fit before the old end. */
+            _Ucopy(_Last - count, _Last, _Last);
+            copy_backward(where, _Last - count, _Last);
+            fill(where, where + count, value);
+            _Last += count;
+        }
+    }
+
+    void insert(iterator where, const_iterator first, const_iterator last)
+    {
+        size_type count = last - first;
+        if ((size_type)(_End - _Last) < count) {
+            size_type old = size();
+            size_type room = old + (count < old ? old : count);
+            iterator fresh = allocator.allocate(room, (void*)0);
+            iterator gap = _Ucopy(_First, where, fresh);
+            _Ucopy(first, last, gap);
+            _Ucopy(where, _Last, gap + count);
+            _Destroy(_First, _Last);
+            allocator.deallocate(_First, _End - _First);
+            _End = fresh + room;
+            _Last = fresh + old + count;
+            _First = fresh;
+        } else if ((size_type)(_Last - where) < count) {
+            size_type tail = _Last - where;
+            _Ucopy(where, _Last, where + count);
+            _Ucopy(first + tail, last, _Last);
+            copy(first, first + tail, where);
+            _Last += count;
+        } else if (0 < count) {
+            _Ucopy(_Last - count, _Last, _Last);
+            copy_backward(where, _Last - count, _Last);
+            copy(first, last, where);
+            _Last += count;
+        }
+    }
+
+    iterator erase(iterator where)
+    {
+        copy(where + 1, end(), where);
+        _Destroy(_Last - 1, _Last);
+        --_Last;
+        return where;
+    }
+
+    iterator erase(iterator first, iterator last)
+    {
+        iterator rest = copy(last, end(), first);
+        _Destroy(rest, end());
+        _Last = rest;
+        return first;
+    }
+
+    void clear() { erase(begin(), end()); }
+
+protected:
+    /* End the life of [first, last). */
+    void _Destroy(iterator first, iterator last)
+    {
+        for (; first != last; ++first)
+            allocator.destroy(first);
+    }
+
+    /* Construct copies of [first, last) in raw storage at dest. */
+    iterator _Ucopy(const_iterator first, const_iterator last, iterator dest)
+    {
+        for (; first != last; ++dest, ++first)
+            allocator.construct(dest, *first);
+        return dest;
+    }
+
+    /* Construct count copies of value in raw storage at dest. */
+    void _Ufill(iterator dest, size_type count, const T& value)
+    {
+        for (; 0 < count; --count, ++dest)
+            allocator.construct(dest, value);
+    }
+
+    void _Xran() const { tacxx_fail("invalid vector<T> subscript"); }
+
+    A allocator;
+    iterator _First, _Last, _End;
+};
+
+}
+
+#pragma pack(pop)
+
+#endif

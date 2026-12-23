@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: MIT */
+/* The game uses std::allocator only. */
+#ifndef _MEMORY_
+#define _MEMORY_
+
+#pragma pack(push, 8)
+
+#include <iterator>
+#include <xmemory>
+
+#pragma pack(pop)
+
+#endif

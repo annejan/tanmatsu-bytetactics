@@ -1,0 +1,239 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * std::basic_string, as far as the game's harness uses it, with the four
+ * fields of the 1997 library: allocator, _Ptr, _Len, _Res (16 bytes).
+ * src/runtime/basic_string.cpp names the private members _Tidy, _Eos,
+ * _Grow, _Copy and _Split, so they exist under those names. Unlike the
+ * 1997 library, a string here never shares its buffer with another.
+ */
+#ifndef _XSTRING_
+#define _XSTRING_
+
+#include <xmemory>
+#include <xutility>
+#include <tacxx.h>
+
+#pragma pack(push, 8)
+
+namespace std {
+
+template<class E>
+struct char_traits {
+    typedef E char_type;
+
+    static void assign(E& to, const E& from) { to = from; }
+    static bool eq(const E& a, const E& b) { return a == b; }
+    static bool lt(const E& a, const E& b) { return a < b; }
+
+    static size_t length(const E* text)
+    {
+        size_t count = 0;
+        while (!eq(text[count], E()))
+            ++count;
+        return count;
+    }
+
+    /* Negative, zero or positive, as the first count characters order. */
+    static int compare(const E* a, const E* b, size_t count)
+    {
+        for (; 0 < count; --count, ++a, ++b) {
+            if (!eq(*a, *b))
+                return lt(*a, *b) ? -1 : 1;
+        }
+        return 0;
+    }
+
+    /* The ranges may overlap. */
+    static E* move(E* to, const E* from, size_t count)
+    {
+        if (to < from) {
+            for (size_t i = 0; i < count; ++i)
+                to[i] = from[i];
+        } else {
+            while (0 < count) {
+                --count;
+                to[count] = from[count];
+            }
+        }
+        return to;
+    }
+
+    static E* copy(E* to, const E* from, size_t count) { return move(to, from, count); }
+};
+
+template<class E, class Tr = char_traits<E>, class A = allocator<E> >
+class basic_string {
+public:
+    typedef basic_string<E, Tr, A> _Myt;
+    typedef typename A::size_type size_type;
+
+    static const size_type npos = (size_type)(-1);
+
+    explicit basic_string(const A& al = A())
+        : allocator(al)
+    {
+        _Tidy();
+    }
+
+    basic_string(const _Myt& other)
+        : allocator(other.allocator)
+    {
+        _Tidy();
+        assign(other, 0, npos);
+    }
+
+    basic_string(const E* text, const A& al = A())
+        : allocator(al)
+    {
+        _Tidy();
+        assign(text);
+    }
+
+    ~basic_string() { _Tidy(true); }
+
+    _Myt& operator=(const _Myt& other) { return assign(other, 0, npos); }
+
+    /* At most count characters of other from position pos. */
+    _Myt& assign(const _Myt& other, size_type pos, size_type count)
+    {
+        if (other.size() < pos)
+            _Xran();
+        size_type most = other.size() - pos;
+        if (most < count)
+            count = most;
+        if (this == &other) {
+            erase(pos + count);
+            erase(0, pos);
+        } else if (_Grow(count, true)) {
+            Tr::copy(_Ptr, other.c_str() + pos, count);
+            _Eos(count);
+        }
+        return *this;
+    }
+
+    _Myt& assign(const E* text, size_type count)
+    {
+        if (_Ptr != 0 && _Ptr <= text && text <= _Ptr + _Len)
+            return assign(*this, text - _Ptr, count);
+        if (_Grow(count, true)) {
+            Tr::copy(_Ptr, text, count);
+            _Eos(count);
+        }
+        return *this;
+    }
+
+    _Myt& assign(const E* text) { return assign(text, Tr::length(text)); }
+
+    /* Removes at most count characters from position pos. */
+    _Myt& erase(size_type pos = 0, size_type count = npos)
+    {
+        if (_Len < pos)
+            _Xran();
+        _Split();
+        if (_Len - pos < count)
+            count = _Len - pos;
+        if (0 < count) {
+            Tr::move(_Ptr + pos, _Ptr + pos + count, _Len - pos - count);
+            size_type left = _Len - count;
+            if (_Grow(left))
+                _Eos(left);
+        }
+        return *this;
+    }
+
+    /* Never null; ends with a zero character. */
+    const E* c_str() const { return _Ptr == 0 ? _Nullstr() : _Ptr; }
+
+    size_type size() const { return _Len; }
+    size_type max_size() const { return allocator.max_size() - 2; }
+    bool empty() const { return _Len == 0; }
+
+    /* Negative, zero or positive, as this string orders against the text. */
+    int compare(const E* text) const
+    {
+        size_type count = Tr::length(text);
+        int order = Tr::compare(c_str(), text, _Len < count ? _Len : count);
+        if (order != 0)
+            return order;
+        return _Len < count ? -1 : _Len == count ? 0 : 1;
+    }
+
+private:
+    static const E* _Nullstr()
+    {
+        static const E zero = E();
+        return &zero;
+    }
+
+    /* New storage for at least count characters; keeps what fits. */
+    void _Copy(size_type count)
+    {
+        size_type room = count | 15;
+        size_type keep = _Len < room ? _Len : room;
+        E* fresh = allocator.allocate(room + 1, (void*)0);
+        if (0 < keep)
+            Tr::copy(fresh, _Ptr, keep);
+        _Tidy(true);
+        _Ptr = fresh;
+        _Res = room;
+        _Eos(keep);
+    }
+
+    /* Sets the length and writes the zero character behind it. */
+    void _Eos(size_type count)
+    {
+        _Len = count;
+        Tr::assign(_Ptr[count], E());
+    }
+
+    /*
+     * Makes room for count characters and returns whether count is not 0.
+     * For 0 the string becomes empty; with trim it also frees its storage.
+     */
+    bool _Grow(size_type count, bool trim = false)
+    {
+        if (max_size() < count)
+            _Xlen();
+        if (count == 0) {
+            if (trim)
+                _Tidy(true);
+            else if (_Ptr != 0)
+                _Eos(0);
+            return false;
+        }
+        if (_Ptr == 0 || _Res < count)
+            _Copy(count);
+        return true;
+    }
+
+    /* The 1997 library made a shared buffer private here. None is shared. */
+    void _Split() {}
+
+    /* Forgets the storage, and frees it first when built says it exists. */
+    void _Tidy(bool built = false)
+    {
+        if (built && _Ptr != 0)
+            allocator.deallocate(_Ptr, _Res + 1);
+        _Ptr = 0;
+        _Len = 0;
+        _Res = 0;
+    }
+
+    void _Xlen() const { tacxx_fail("string too long"); }
+    void _Xran() const { tacxx_fail("invalid string position"); }
+
+    A allocator;
+    E* _Ptr;
+    size_type _Len, _Res;
+};
+
+template<class E, class Tr, class A>
+const typename basic_string<E, Tr, A>::size_type basic_string<E, Tr, A>::npos;
+
+typedef basic_string<char, char_traits<char>, allocator<char> > string;
+
+}
+
+#pragma pack(pop)
+
+#endif
