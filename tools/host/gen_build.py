@@ -102,7 +102,8 @@ def main() -> None:
          "  command = gcc $native -MD -MF $out.d -c $in -o $out",
          "  depfile = $out.d", "  deps = gcc", "  description = native $in", "",
          "rule tables",
-         "  command = python3 -I $fork/tools/bitexact_tables.py $out", "  description = bitexact tables", "",
+         "  command = python3 -I $fork/tools/bitexact_tables.py $out.full && "
+         f"python3 -I {ROOT}/tools/host/halve_sincos.py $out.full $out", "  description = bitexact tables", "",
          "rule extra",
          f"  command = $python {ROOT}/tools/host/elf_link.py extra-data --fork $fork --objects $list "
          "--exe \"$exe\" --out $out",
@@ -135,7 +136,7 @@ def main() -> None:
     for name in ("trig", "sscanf"):
         bx_objs.append(f"bx/shim_{name}.o")
         n.append(f"build bx/shim_{name}.o: gamec {esc(SRC / 'cmake/bitexact' / (name + '.c'))}")
-    n.append("build gen/bx_tables.c: tables")
+    n.append(f"build gen/bx_tables.c: tables | {ROOT}/tools/host/halve_sincos.py")
     n.append("build bx/tables.o: gamec gen/bx_tables.c")
     bx_objs.append("bx/tables.o")
     n.append("")

@@ -20,6 +20,7 @@ FORK = ROOT / "components/totala/btm"
 FOLDERS = ("src", "include", "link", "lib", "interfaces", "cmake", "third_party/wasmtime/include")
 
 MODELS = "models load at first use (port/rt/game/ta_model_share.cpp)"
+HALF = "half of the sine table (tools/host/halve_sincos.py)"
 UNIT_MODEL = "LoadNative((unsigned)((void **)g_game->types.get())[{}->unitDefIndex])"
 USE_MODEL = "ta_model_use(((void **)g_game->types.get())[{}->unitDefIndex])"
 DECLARE = "void* __cdecl ta_model_get(const char*);\nvoid* __cdecl ta_model_use(void*);\nvoid __cdecl ta_model_put(void*);\n"
@@ -48,6 +49,14 @@ EDITS = (
     # out of the radar for that tick (SimCaptureAlloc counts it).
     ("src/state/sim_radar.h", "a radar buffer of 512 KB instead of 2 MB", "SIM_RADAR_ARENA_BYTES = 2u << 20",
      "SIM_RADAR_ARENA_BYTES = 512u << 10"),
+    ("lib/bitexact/bx_tables.h", HALF, "bx_sincos_table[65536 * 5]", "bx_sincos_table[32769 * 5]"),
+    ("lib/bitexact/fixed_trig.c", HALF, "    e = bx_sincos_table + 5 * (bx_u32)(bx_u16)angle;\n",
+     "    bx_u32 mirrored = (bx_u16)angle > 32768 ? 0x8000u : 0;\n"
+     "    e = bx_sincos_table + 5 * (mirrored ? 65536u - (bx_u16)angle : (bx_u32)(bx_u16)angle);\n"),
+    ("lib/bitexact/fixed_trig.c", HALF, "    xs = bx_mul_ext(x, e[0], e[1], e[4] >> 16);\n",
+     "    xs = bx_mul_ext(x, e[0], e[1], (e[4] >> 16) ^ mirrored);\n"),
+    ("lib/bitexact/fixed_trig.c", HALF, "    ys = bx_mul_ext(y, e[0], e[1], e[4] >> 16);\n",
+     "    ys = bx_mul_ext(y, e[0], e[1], (e[4] >> 16) ^ mirrored);\n"),
 )
 
 # Files that need the declarations at their top.

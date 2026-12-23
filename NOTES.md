@@ -233,8 +233,18 @@ Private port. Nothing is pushed or published until the human says so.
   touched: 12,032 to 10,496 KiB.
 - Correction: "AISearch region" is 3.0 MB, not 6: the gdb log counted it at
   two breakpoints. The same holds for "Economy" and "LosRadar region".
-- Next: scripts (1.3 MB) at first use, the unit picture cache (1.6 MB),
-  GAF files, sounds (1.3 MB), a smaller `bx_sincos_table`.
+- **Picture cache:** the game sizes it from the memory the host reports
+  (`InitUnitPictureCache`). `TA_MEM_MB=15` halves it: live heap 25.35 to
+  24.50 MB. The badge build must report 15 MB; the PC default stays 32.
+- **Half the sine table** (`tools/host/halve_sincos.py`): 1,310,720 to
+  655,380 bytes. Rotation compared for all 65,536 angles and 8 points: same.
+- **Estimate for the badge now, same skirmish:** heap 24.5 MB less about
+  7.4 MB of the PC build only (SDL, screenshots, signal stacks) = 17 MB;
+  simulation block 10.3 MB; game globals 2.1 MB; panel buffers 1.5 MB.
+  About 31 MB against 28 MB. Not measured on a badge.
+- Next: scripts (1.3 MB) at first use, sounds (1.3 MB), GAF files (5.8 MB).
+- A test script's first click can come too early on a busy machine (load 22):
+  look at the last picture before believing a memory number.
 - **SD card (2026-12-23):** the game archives (`*.hpi`, `*.ccx`, `*.gp3`,
   `*.ufo`) are on the human's card in `/sd/totala`, copied with a card
   reader, checksums compared. Not on it: `music/`, `Data/*.zrb`.
