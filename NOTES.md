@@ -224,6 +224,17 @@ Private port. Nothing is pushed or published until the human says so.
   too.
 - **Open:** after surrendering from the paused in-game menu, the next match
   starts with PAUSED on screen. Not known whether the original does this too.
+- **Second saving: models load at first use** (same file, handles in the
+  game's tables). Live heap 28.60 to 25.35 MB. A 55 s match loaded 6 models:
+  both commanders, four buildings and wrecks (`4x4a` in the middle of the
+  match). Each unit model is still read once at match start, for its height.
+- **Third saving: radar buffer 2 MB to 512 KB** (`sim_radar.h`). Largest
+  request seen 70,944 bytes. Not tried on the largest maps. Simulation block
+  touched: 12,032 to 10,496 KiB.
+- Correction: "AISearch region" is 3.0 MB, not 6: the gdb log counted it at
+  two breakpoints. The same holds for "Economy" and "LosRadar region".
+- Next: scripts (1.3 MB) at first use, the unit picture cache (1.6 MB),
+  GAF files, sounds (1.3 MB), a smaller `bx_sincos_table`.
 - **SD card (2026-12-23):** the game archives (`*.hpi`, `*.ccx`, `*.gp3`,
   `*.ufo`) are on the human's card in `/sd/totala`, copied with a card
   reader, checksums compared. Not on it: `music/`, `Data/*.zrb`.

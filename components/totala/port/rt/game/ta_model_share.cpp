@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 //
-// One copy of each feature model.
+// Models that load at their first use, one copy of each.
 //
-// Many features (the wrecks and heaps that units leave) name the same small
-// model file. The game loads the file again for each of them. These two
-// functions stand in for its load and its free (tools/host/overlay.py): the
-// first user loads a model, the last one frees it. The game does not write
-// into a model per feature, only per drawing, so users can share it.
+// The game loads the model of every unit type and of every feature (wrecks,
+// heaps) when a match starts, and the same file again for each feature that
+// names it. With the edits in tools/host/overlay.py its tables hold a handle
+// from ta_model_get() instead. ta_model_use() turns a handle into the model
+// and loads the file at the first call. The last ta_model_put() frees it.
+// A model stays loaded until then: live objects point into it.
+//
+// The handles are made on the loading thread, before the match runs; models
+// are used on the main thread after that. Nothing here is locked.
 // Compiled on the game side.
 
 #include <string.h>
@@ -18,64 +22,54 @@ void* __cdecl GameAlloc(unsigned int size);
 
 namespace {
 
-struct Shared {
-    char name[60];
-    void* model; // null: a free entry
+struct Entry {
+    Entry* next;
+    void* model; // null until the first use
     int users;
+    char name[1];
 };
 
-const int kMost = 1024;
-Shared* s_table;
-int s_count;
-int s_live;
+Entry* s_first;
 
 }
 
 void* __cdecl ta_model_get(const char* name)
 {
-    if (strlen(name) >= sizeof s_table->name)
-        return LoadObject3d(name);
-    if (s_table == nullptr)
-        s_table = (Shared*)GameAlloc(kMost * sizeof(Shared));
-    Shared* empty = nullptr;
-    for (int i = 0; i < s_count; i++) {
-        Shared* e = &s_table[i];
-        if (e->model == nullptr) {
-            empty = e;
-        } else if (_stricmp(e->name, name) == 0) {
+    for (Entry* e = s_first; e != nullptr; e = e->next) {
+        if (_stricmp(e->name, name) == 0) {
             e->users++;
-            return e->model;
+            return e;
         }
     }
-    void* model = LoadObject3d(name);
-    if (empty == nullptr) {
-        if (s_count == kMost)
-            return model;
-        empty = &s_table[s_count++];
-    }
-    strcpy(empty->name, name);
-    empty->model = model;
-    empty->users = 1;
-    s_live++;
-    return model;
+    Entry* e = (Entry*)GameAlloc(sizeof(Entry) + strlen(name));
+    strcpy(e->name, name);
+    e->model = nullptr;
+    e->users = 1;
+    e->next = s_first;
+    s_first = e;
+    return e;
 }
 
-void __cdecl ta_model_put(void* model)
+void* __cdecl ta_model_use(void* handle)
 {
-    for (int i = 0; i < s_count; i++) {
-        Shared* e = &s_table[i];
-        if (e->model != model)
+    Entry* e = (Entry*)handle;
+    if (e != nullptr && e->model == nullptr)
+        e->model = LoadObject3d(e->name);
+    return e != nullptr ? e->model : nullptr;
+}
+
+void __cdecl ta_model_put(void* handle)
+{
+    for (Entry** at = &s_first; *at != nullptr; at = &(*at)->next) {
+        Entry* e = *at;
+        if (e != handle)
             continue;
         if (--e->users > 0)
             return;
-        e->model = nullptr;
-        s_live--;
-        break;
-    }
-    GameFreeThunk(model);
-    if (s_live == 0 && s_table != nullptr) {
-        GameFreeThunk(s_table);
-        s_table = nullptr;
-        s_count = 0;
+        *at = e->next;
+        if (e->model != nullptr)
+            GameFreeThunk(e->model);
+        GameFreeThunk(e);
+        return;
     }
 }
