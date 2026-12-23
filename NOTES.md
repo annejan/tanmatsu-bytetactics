@@ -512,3 +512,23 @@ match.
 - A crash leaves no profile.
 - A save with thousands of queued orders may be slow on the badge: the game looks
   through all names for each new one. Not measured.
+
+## Build 2 on the badge (2026-12-23)
+
+Build `4a7375b4...` (2,461,856 bytes, power management off), a scripted skirmish
+of 108 s on Canal Crossing, twice: exit code 0, the wind generator built, the
+badge's own screenshot is right. One music track on the card: the log says it
+played with 0 gaps; nobody has listened to it.
+
+- **The strips by DMA bring nothing.** Same script, battle part, 10 s each:
+  24.2 and 26.1 pictures/s with them, 25.0 and 29.5 without (`TA_NO_STRIPS=1`).
+  A whole picture takes 20 to 28 ms in strips and 19 to 26 ms copied; the
+  estimate was 7 to 10. Why is not known: it needs times of the parts (the
+  conversion, the DMA, the flip with its cache write-back), measured on the badge.
+- Profile of the battle (22 s, 551 samples): `memcmp` in `row_show` 10.2%,
+  `memcpy` in `FlipScreen` 8.3%, `memcpy` in `screen_show` more. The picture is
+  gone through three times only to hand it over: the first thing to remove.
+- PSRAM free in the battle 4.6 to 4.9 MB (build 1: 7.1). The block takes 1 MB
+  more, music about 0.2 MB, the profiler 256 KB; the rest is not explained.
+- Human's second session with build 1 (785 s, "game felt good"): from 28
+  pictures/s to 17 as the match grew, least free PSRAM 6,665 KB.
