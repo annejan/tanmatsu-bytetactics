@@ -22,6 +22,7 @@ FOLDERS = ("src", "include", "link", "lib", "interfaces", "cmake", "third_party/
 MODELS = "models load at first use (port/rt/game/ta_model_share.cpp)"
 SCRIPTS = "unit scripts load at first use (port/rt/game/ta_script_late.cpp)"
 SOUNDS = "sounds load at first play (port/rt/game/ta_sound_late.cpp)"
+POOL = "a path search pool of 16,384 nodes instead of 65,536"
 HALF = "half of the sine table (tools/host/halve_sincos.py)"
 UNIT_MODEL = "LoadNative((unsigned)((void **)g_game->types.get())[{}->unitDefIndex])"
 USE_MODEL = "ta_model_use(((void **)g_game->types.get())[{}->unitDefIndex])"
@@ -76,6 +77,10 @@ EDITS = (
     # out of the radar for that tick (SimCaptureAlloc counts it).
     ("src/state/sim_radar.h", "a radar buffer of 512 KB instead of 2 MB", "SIM_RADAR_ARENA_BYTES = 2u << 20",
      "SIM_RADAR_ARENA_BYTES = 512u << 10"),
+    # 28 bytes a node; a node is held only while it is on the open frontier.
+    # Long routes on Yerrot Mountains used about 1,100.
+    ("src/ai/pathfind.cpp", POOL, "if (l.nodeLimit > 0x10000)", "if (l.nodeLimit > 16384)"),
+    ("src/ai/pathfind.cpp", POOL, "l.nodeLimit = 0x10000;", "l.nodeLimit = 16384;"),
     ("lib/bitexact/bx_tables.h", HALF, "bx_sincos_table[65536 * 5]", "bx_sincos_table[32769 * 5]"),
     ("lib/bitexact/fixed_trig.c", HALF, "    e = bx_sincos_table + 5 * (bx_u32)(bx_u16)angle;\n",
      "    bx_u32 mirrored = (bx_u16)angle > 32768 ? 0x8000u : 0;\n"

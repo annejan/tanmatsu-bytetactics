@@ -245,11 +245,27 @@ Nothing is pushed or published until the human says so, each time.
   24.50 MB. The badge build must report 15 MB; the PC default stays 32.
 - **Half the sine table** (`tools/host/halve_sincos.py`): 1,310,720 to
   655,380 bytes. Rotation compared for all 65,536 angles and 8 points: same.
-- **Estimate for the badge now, same skirmish:** heap 24.5 MB less about
-  7.4 MB of the PC build only (SDL, screenshots, signal stacks) = 17 MB;
-  simulation block 10.3 MB; game globals 2.1 MB; panel buffers 1.5 MB.
-  About 31 MB against 28 MB. Not measured on a badge.
-- Next: scripts (1.3 MB) at first use, sounds (1.3 MB), GAF files (5.8 MB).
+- **Drawing in C (`port/render`, 22 routines):** compared with the assembly
+  on generated input (`port/render/test/run.sh`, 0 differences) and on 1.3
+  million calls of a real session (14 of the 22 routines were called there).
+  Mostly faster than the assembly on the PC; no badge measurement.
+- **Simulation test:** `tools/host/sim_test.sh`, about a minute, five matches
+  in the fork's test mode, a hash of the state per tick. The reference is
+  the build with the original assembly and no memory edits.
+- **Scripts and sounds at first use:** about 2.6 MB less heap in the
+  skirmish. New risk: SD reads in the middle of a match, not timed yet.
+- **Path search pool 65,536 to 16,384 nodes:** most seen about 1,100, on
+  Yerrot Mountains with long routes. The simulation test cannot vouch for
+  this one: it also passes with 512.
+- **Estimate for the badge now, same skirmish:** heap 21.9 MB less about
+  7.4 MB of the PC build only = 14.5 MB; simulation block 9.1 MB; game
+  globals 2.1 MB; panel buffers 1.5 MB. About 27 MB against 28 MB. Peak
+  while loading is about 5 MB higher and does not fit yet.
+- **Map size limit needed:** Seven Islands fills the 32 MB simulation block
+  and stops with "Out of memory!" (a deliberate division by zero), with the
+  unedited build too. The badge must refuse maps that are too large.
+- Next for memory: read the map file in parts (load peak), tiles from the
+  card (2.9 MB), GAF pixels at first use (3.7 MB): `reports/pictures-memory.md`.
 - A test script's first click can come too early on a busy machine (load 22):
   look at the last picture before believing a memory number.
 - **SD card (2026-12-23):** the game archives (`*.hpi`, `*.ccx`, `*.gp3`,
