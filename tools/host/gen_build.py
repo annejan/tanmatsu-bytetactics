@@ -121,8 +121,6 @@ def main() -> None:
         n.append(f"build {esc(obj)}: gamecxx {esc(FORK / src)}")
         if src in routed:
             n.append(f"  extra = -include {FORK}/cmake/bitexact/route.h")
-        if src.endswith("/guids.cpp"):
-            n.append(f"  extra = -include {TA}/port/rt/game/ta_guid.h")
     n.append("")
 
     bx_objs = []

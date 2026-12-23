@@ -87,6 +87,22 @@ ta_dir *ta_dir_open(const char *pattern);
 int ta_dir_next(ta_dir *dir, struct ta_dir_entry *entry);
 void ta_dir_close(ta_dir *dir);
 
+/*
+ * Added by port/host_common.
+ *
+ * ta_dir_open_dots() is ta_dir_open() plus the "." and ".." entries that a
+ * Windows listing of a folder below the drive's root has, when the pattern
+ * matches them. host_dir_first() uses it.
+ *
+ * ta_path_match() returns 1 when a name matches the last part of a find
+ * pattern as ta_dir_open() matches it.
+ *
+ * Unless TA_MOVIES=1 is in the environment, ta_path_read() and the listings
+ * hide every name that ends in ".zrb" (the port has no movie decoder yet).
+ */
+ta_dir *ta_dir_open_dots(const char *pattern);
+int ta_path_match(const char *pattern, const char *name);
+
 #ifdef __cplusplus
 }
 #endif

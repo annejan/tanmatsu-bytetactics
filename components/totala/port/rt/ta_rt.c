@@ -9,6 +9,7 @@
 #include <zlib.h>
 
 #include "ta_port.h"
+#include "ta_sys.h"
 #include "tacrt.h"
 
 void ta_rt_exit(int code)
@@ -19,6 +20,7 @@ void ta_rt_exit(int code)
         exiting = 1;
         ta_pres_shutdown();
         tacrt_run_exit_handlers();
+        ta_sys_shutdown();
     }
     ta_log("exit %d", code);
     fflush(NULL);

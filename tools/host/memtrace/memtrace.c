@@ -19,5 +19,5 @@ void*malloc(size_t n){void*p=__libc_malloc(n);add(p,n,SP);return p;}
 void free(void*p){del(p);__libc_free(p);}
 void*calloc(size_t a,size_t b){void*p=__libc_calloc(a,b);add(p,a*b,SP);return p;}
 void*realloc(void*q,size_t n){del(q);void*p=__libc_realloc(q,n);add(p,n,SP);return p;}
-static void*w(void*a){(void)a;struct timespec s={atoi(getenv("MT_S")),0};nanosleep(&s,0);FILE*f=fopen(getenv("MT_OUT"),"w");fprintf(f,"live %u peak %u\n",live,peak);for(int i=0;i<N;i++)if(t[i].p>(void*)1){fprintf(f,"%u",t[i].n);for(int k=0;k<6;k++)fprintf(f," %x",t[i].c[k]);fputc('\n',f);}fclose(f);return 0;}
+static void*w(void*a){(void)a;struct timespec s={atoi(getenv("MT_S")),0};nanosleep(&s,0);FILE*f=fopen(getenv("MT_OUT"),"w");fprintf(f,"live %u peak %u\n",live,peak);for(int i=0;i<N;i++)if(t[i].p>(void*)1){fprintf(f,"%u",t[i].n);for(int k=0;k<6;k++)fprintf(f," %x",t[i].c[k]);fputs(" #",f);for(unsigned k=0;k<12&&k<t[i].n;k++)fprintf(f,"%02x",((unsigned char*)t[i].p)[k]);fputc('\n',f);}fclose(f);return 0;}
 __attribute__((constructor))static void c(void){if(getenv("MT_OUT")&&strstr(program_invocation_name,"totala")){pthread_t x;pthread_create(&x,0,w,0);}}

@@ -16,3 +16,5 @@ strstr
 strcspn
 strspn
 strpbrk
+abs
+labs
