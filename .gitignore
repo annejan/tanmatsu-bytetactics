@@ -1,0 +1,8 @@
+build/
+reports/
+host/build/
+sdkconfig_*
+managed_components/
+badgelink/
+.IDF_PATH
+gamedata/

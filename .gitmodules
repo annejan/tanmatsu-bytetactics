@@ -1,0 +1,3 @@
+[submodule "components/totala/byte-tactics"]
+	path = components/totala/byte-tactics
+	url = https://github.com/HectorBailey/byte-tactics.git
