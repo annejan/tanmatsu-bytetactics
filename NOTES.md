@@ -1,6 +1,6 @@
 # Total Annihilation on the Tanmatsu: notes
 
-Private port. Nothing is pushed or published until the human says so.
+Nothing is pushed or published until the human says so, each time.
 
 ## The human's answers
 
@@ -22,7 +22,6 @@ Private port. Nothing is pushed or published until the human says so.
   copies game data to the card when asked. Not asked yet.
 - The human gave no explicit "yes" to the engine. They installed the game
   after the proposal. Treated as a yes for a private build.
-- Publishing: not decided. The game code has no licence (see Decisions).
 
 ## Decisions
 
