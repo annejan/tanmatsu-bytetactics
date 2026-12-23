@@ -20,20 +20,27 @@ jobs=8
 if [ "${1:-}" = "-j" ]; then jobs="$2"; shift 2; fi
 
 CXX="${CXX:-clang++}"
-FLAGS=("-std=${STD:-gnu++20}" -fsyntax-only -fms-extensions -fsigned-char
+FLAGS=("-std=${STD:-gnu++14}" -fsyntax-only -fms-extensions -fsigned-char
        -fno-strict-aliasing -fwrapv -fshort-wchar -w
        -I"$shim" -I"$bt/include" -I"$bt/link" -I"$bt/src" -I"$bt/lib/bitexact"
        -I"$bt")
 case "$("$CXX" --version | head -1)" in
 *clang*)
     # The fork's own build uses clang in Microsoft mode (CMakeLists.txt,
-    # GAME_COMPILE_OPTIONS). The same mode on a non-Windows target.
+    # GAME_COMPILE_OPTIONS). Here: the Microsoft C++ ABI (layouts, virtual
+    # tables, bit-fields, mangled names) in ELF objects, with no system
+    # headers but the port's own (SYSINC, a colon-separated list).
     FLAGS+=(-fms-compatibility -fms-compatibility-version=11.00
-            -fno-delete-null-pointer-checks -ferror-limit=30)
+            -fno-delete-null-pointer-checks -fno-rtti -ffp-contract=off
+            -ferror-limit=30 -nostdinc -nostdinc++)
+    sysinc="${SYSINC:-$root/components/totala/libcxx5/include:$root/components/totala/crt/include}"
+    IFS=: read -ra dirs <<< "$sysinc"
+    for d in "${dirs[@]}"; do FLAGS+=(-isystem "$d"); done
     if [ "${TARGET:-i386}" = riscv32 ]; then
-        FLAGS+=(--target=riscv32-unknown-elf -march=rv32imafc -mabi=ilp32f)
+        FLAGS+=(--target=riscv32-unknown-windows-msvc-elf -march=rv32imafc
+                -mabi=ilp32f -D_MSC_VER=1100)
     else
-        FLAGS+=(-m32 -mno-sse -fasm-blocks)
+        FLAGS+=(--target=i686-pc-windows-msvc-elf -mno-sse)
     fi ;;
 *)
     FLAGS+=(-m32 -fpermissive -fmax-errors=30 -D__stdcall= -D__cdecl=

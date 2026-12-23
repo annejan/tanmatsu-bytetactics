@@ -61,6 +61,44 @@ Private port. Nothing is pushed or published until the human says so.
   81 MB of MP3 music in `music/` (the Steam build plays these in place of
   CD audio), 105 MB of Smacker movies in `Data/*.zrb`.
 
+- **Target for the game code (2026-12-23):** clang with the Microsoft C++
+  ABI in ELF objects: `--target=i686-pc-windows-msvc-elf -mno-sse` on the
+  host and `--target=riscv32-unknown-windows-msvc-elf -march=rv32imafc
+  -mabi=ilp32f -D_MSC_VER=1100` for the badge. That gives Visual C++'s
+  struct, bit-field and virtual-table layouts and its mangled names, which
+  the hand-written virtual tables (`src/data/vtables.cpp`) and the alias
+  step need. Tested: an i686 object of this kind linked into a normal Linux
+  program and ran (static initialiser, virtual call, `sizeof` of a
+  bit-field struct 8, as Visual C++); the riscv32 object compiles and the
+  ESP toolchain's linker takes it. `-fc++-abi=microsoft` on a Linux or
+  bare riscv32 triple is refused by clang, so the triple is the way.
+- **Game-side flags:** `-std=gnu++14 -fms-extensions -fms-compatibility
+  -fms-compatibility-version=11.00 -fsigned-char -fshort-wchar
+  -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks -fno-rtti
+  -ffp-contract=off -ffunction-sections -fdata-sections -nostdinc
+  -nostdinc++`, with only the port's own system headers.
+- **Two sides, one boundary:** the game side (the fork's sources and our
+  C++ library) is built for the Microsoft-ABI triple. The native side (our
+  C runtime, the host layer, SDL2, the C library) is built for the normal
+  triple. Calls between them pass only integers, pointers, `double` and
+  variable arguments, never a struct by value. Native code on i386 is
+  built with `-malign-double`, so a 64-bit member is aligned to 8 on both
+  sides.
+- **Layout of the port:** `components/totala/crt/` (C headers for the game
+  side and their native implementation, every non-trivial function under a
+  `tacrt_` name), `components/totala/libcxx5/` (C++ library with Visual
+  C++ 5.0's names and layouts), `components/totala/port/host_common/` and
+  `port/host_sdl/` (`interfaces/host.h` for the PC; `port/host_tanmatsu/`
+  later), `components/totala/port/rt/` and `host/` (start-up, static
+  initialisers, compiler helpers, stubs, the link and the alias step).
+- **Left out at first:** network play (33 `host_net_*` stubs), movies (the
+  15 Smacker symbols as stubs), music (the host reports no disc), the
+  WebAssembly modules (`-modules=native`).
+- **Memory, open:** the fork commits a 32 MiB simulation block before the
+  window opens (`host_mem_commit`), and 32 MiB is the least its code
+  takes. The badge has about 28 MB of PSRAM free. Measure the block's real
+  high-water mark on the host, then patch the constant at configure time.
+
 ## Measured so far (host, 2026-12-23)
 
 - Source: 170,826 lines in `src/` and `include/`, 277 `.cpp` files.
@@ -97,6 +135,19 @@ Private port. Nothing is pushed or published until the human says so.
   display-input, memory-files, audio, dialect-stl, game-layer, assembly. On
   the fork: fork-host, fork-build. Sibling and scaffold readers wait until
   the host build runs.
+- Fork under the Microsoft-ABI ELF target, system headers only from the
+  fork's own `wasm/include` (14 headers, 211 lines): 105 of 218 files pass
+  for i686 and 104 for riscv32 (the two more are the x86 assembly files).
+  Missing: `windows.h` (15, the host layer), `memory.h`, `<string>`,
+  `float.h`, `<list>`, `<map>`, `stdarg.h`, `setjmp.h`, `time.h`, and CRT
+  functions (`abs`, `strcat`, `sscanf`, `strstr`, `printf`, `strtok`, ...).
+- From the fork-build report: 516 declarations of 231 names disagree with
+  their definition, in 84 files; the fork's link repairs them by address.
+  An ELF link needs the same for at least 181 functions, plus 54 virtual
+  table placeholders, 63 interior globals, about 31 generated zero
+  globals, 7 statics and 23 assembly entry points. Static initialisers
+  are filtered: 9 files keep theirs, 6 functions are added, 5 files lose
+  theirs, 2 run first.
 - From the assembly report: hand-written x86 is two files, `blit.cpp` (28
   routines, 21 needed) and the fixed-point maths (10 routines, 5 needed).
   No self-modifying code, MMX or jump tables.
