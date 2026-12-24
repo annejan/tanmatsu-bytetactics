@@ -87,6 +87,11 @@ const int kLogEvery = 25;
 // and with 2,200 KB on Brain Coral (409,600 cells). Measured on the badge: a
 // save of 143 units on Canal Crossing took 1,993 KB where this sum, with 448 KB
 // for the rest, said 1,735 KB. The rest is that difference more, and 126 KB.
+// It is not the most that a save can take: in 32 of 167 campaign missions it
+// took more, by up to 803 KB. That part is the buffers with which the game
+// packs a large piece. It does without them when they do not fit, and writes
+// the piece unpacked. Such saves loaded well, with 340 KB left at the least.
+// So the sum stays: a higher one would refuse saves that work.
 const unsigned int kSaveForCell = 3;
 const unsigned int kSaveForUnit = 3u << 10;
 const unsigned int kSaveForOrder = 288;

@@ -127,6 +127,39 @@ static __inline void ta_turn_points(const ta_turn turn[3], int *points, int coun
     }
 }
 
+/* The smallest box around (0, 0, 0) and `points` after `depth` of the game's
+ * RotateByAngles(), each with the addition of its delta, first the ones of
+ * angles[0..2] and deltas[0..2]. box: the least x, y and z, then the most.
+ * The points themselves stay as they are. */
+static __inline void ta_turn_box_with(const short *angles, const int *deltas, int depth, const int *points, int count,
+                                      int *box, const ta_u32 *table, void (*slow)(short, int *))
+{
+    enum { DEEPEST = 8, SOME = 16 };
+    ta_turn turn[DEEPEST][3];
+    int some[SOME * 3], i, j, n;
+
+    for (i = 0; i < 6; i++)
+        box[i] = 0;
+    for (i = 0; i < depth; i++)
+        for (j = 0; j < 3; j++)
+            ta_turn_set(&turn[i][j], angles[3 * i + j], table);
+    for (; count > 0; count -= n) {
+        n = count < SOME ? count : SOME;
+        for (i = 0; i < n * 3; i++)
+            some[i] = *points++;
+        for (i = 0; i < depth; i++)
+            ta_turn_points(turn[i], some, n, deltas + 3 * i, slow);
+        for (i = 0; i < n; i++)
+            for (j = 0; j < 3; j++) {
+                int v = some[3 * i + j];
+                if (v < box[j])
+                    box[j] = v;
+                if (v > box[j + 3])
+                    box[j + 3] = v;
+            }
+    }
+}
+
 /* hi:lo / d with hi < d and the top bit of d set: two digits of 16 bits. */
 static __inline ta_u32 ta_div_64_32(ta_u32 hi, ta_u32 lo, ta_u32 d, ta_u32 *rest)
 {
@@ -369,6 +402,96 @@ static __inline ta_u64 ta_mul_high(ta_u64 a, ta_u64 b)
     return (ta_u64)a1 * b1 + (m >> 32) + (n >> 32);
 }
 
+/* hi:lo with the top bit of hi set, rounded to nearest even at 64 bits and
+ * then at 53, as the original does. *e: what the second rounding adds to the
+ * exponent. 0 in the rare case that the first one goes past 64 bits. */
+static __inline ta_u64 ta_round_twice(ta_u64 hi, ta_u64 lo, int *e)
+{
+    ta_u32 cut;
+
+    if (lo >> 63 && ((lo << 1) != 0 || (hi & 1))) {
+        hi++;
+        if (hi == 0)
+            return 0;
+    }
+    cut = (ta_u32)hi & 0x7ff;
+    hi >>= 11;
+    if (cut > 0x400 || (cut == 0x400 && (hi & 1)))
+        hi++;
+    *e = (int)(hi >> 53);
+    return hi >> *e;
+}
+
+/* The bits of hypot(a, b) from those of a and b without their signs. The same
+ * steps as the original's, each with its roundings: the smaller one divided
+ * by the larger, its square and 1, the root, times the larger. 0 for "use the
+ * long way": a number that is not normal, or a result that could be. divide
+ * and root: ta_ext_div() and ta_ext_sqrt(), or functions that call them. */
+static __inline ta_u64 ta_hypot_bits(ta_u64 a, ta_u64 b, ta_u64 (*divide)(ta_u64, ta_u64, int *),
+                                     ta_u64 (*square_root)(ta_u64, int, int *))
+{
+    const ta_u64 one = (ta_u64)1 << 52;
+    ta_u64 big = a > b ? a : b, small = a > b ? b : a, mb, m, lo, sum, rest;
+    int eb = (int)(big >> 52), es = (int)(small >> 52), e, down, unused;
+
+    if (eb < 100 || eb > 1900 || (es == 0 && small != 0))
+        return 0;
+    if (small == 0 || eb - es > 34)
+        return big;                     /* the square is lost in the roundings */
+    mb = (big & (one - 1)) | one;
+    m = divide(((small & (one - 1)) | one) << 11, mb << 11, &e);
+    e += es - eb;
+    m = ta_round_twice(m, 0, &unused);
+    e += 11 + unused;                   /* the ratio is m * 2^e, m of 53 bits */
+    /* Its square in units of 2^-63: 106 bits, down by `down`. */
+    down = -63 - 2 * e;
+    if (down <= 42) {                   /* the ratio is 1 */
+        sum = one;
+        e = 1;
+    } else {
+        ta_u64 square_hi = ta_mul_high(m << 11, m << 11), square_lo = (m * m) << 22;
+        int up = (int)!(square_hi >> 63);
+
+        /* The square is rounded to 64 bits first. */
+        if (up) {
+            square_hi = (square_hi << 1) | (square_lo >> 63);
+            square_lo <<= 1;
+        }
+        if (square_lo >> 63 && ((square_lo << 1) != 0 || (square_hi & 1))) {
+            square_hi++;
+            if (square_hi == 0)
+                return 0;
+        }
+        down -= 42 - up;                /* square_hi in units of 2^-63 is this much down */
+        if (down > 63 || down < 1)
+            return down < 1 ? 0 : big;
+        rest = square_hi << (64 - down);
+        sum = ta_round_twice(((ta_u64)1 << 63) + (square_hi >> down), rest, &e);
+        if (sum == 0 || e != 0)
+            return 0;
+    }
+    /* The root of sum * 2^(e - 52). */
+    m = square_root(sum << 11, e == 0, &unused);        /* 1 to 1.42 */
+    m = ta_round_twice(m, 0, &unused);
+    if (unused != 0)
+        return 0;
+    /* Times the larger one: 1 to 1.42 times mb. */
+    m <<= 11;
+    mb <<= 11;
+    sum = ta_mul_high(m, mb);
+    lo = m * mb;
+    e = 1;
+    if (!(sum >> 63)) {
+        sum = (sum << 1) | (lo >> 63);
+        lo <<= 1;
+        e = 0;
+    }
+    m = ta_round_twice(sum, lo, &unused);
+    if (m == 0)
+        return 0;
+    return ((ta_u64)(ta_u32)(eb + e + unused - 1) << 52) + m;
+}
+
 /* A double from 2^-10 to 1 in units of 2^-63, or 0 for any other. */
 static __inline ta_u64 ta_fixed63(ta_u64 bits)
 {
@@ -406,6 +529,35 @@ static __inline int ta_acos(ta_u64 x, ta_u64 s, ta_u64 *bits)
     k = (k + 1) >> 1;
     num = (ta_i64)((n << 4) - k * d);
     den = (d >> 1) + k * (n >> 5) + ((k * (n & 31)) >> 5);      /* a 32nd of it */
+    if (k == 0 && !x_smaller) {
+        /* Below 1.8 degrees, a gun that shoots flat: the ratio itself with all
+         * its 64 bits, so that the result has as many. */
+        int sh = __builtin_clz((ta_u32)(n >> 32) | 1);
+
+        up = __builtin_clz((ta_u32)(d >> 32));
+        n <<= sh;
+        d <<= up;
+        sh -= up;
+        if (n >= d)
+            n >>= 1, sh--;              /* n has 53 bits */
+        high = ta_div_digit(&n, d);
+        low = ta_div_digit(&n, d);
+        u = ((ta_u64)high << 32) | low;                 /* in units of 2^-64-sh */
+        if (sh < 3 || sh > 40)
+            return 0;
+        w = ta_mul_high(u >> (sh - 3), u >> (sh - 3));  /* 2^-70, as below */
+        p = 2049638230412172401ull - (ta_mul_high(w, 1676976733973595601ull) >> 6);
+        p = 2635249153387078802ull - (ta_mul_high(w, p) >> 6);
+        p = 3689348814741910323ull - (ta_mul_high(w, p) >> 6);
+        p = 6148914691236517205ull - (ta_mul_high(w, p) >> 6);
+        u -= ta_mul_high(u, ta_mul_high(w, p)) >> 6;
+        up = (int)!(u >> 63);
+        u <<= up;
+        if (((ta_u32)u & 0x7ff) - (0x400 - 16) <= 32)
+            return 0;
+        *bits = ((ta_u64)(ta_u32)(1021 - sh - up) << 52) + (u >> 11) + (((ta_u32)u >> 10) & 1);
+        return 1;
+    }
     up = __builtin_clz((ta_u32)(den >> 32));
     den <<= up;
     rest = num < 0 ? 0 - (ta_u64)num : (ta_u64)num;

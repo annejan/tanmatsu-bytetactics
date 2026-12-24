@@ -1,0 +1,89 @@
+# campaign.py --badge "mission arm 0 0;pages 1;start;stroll 60;save campone;wait 5;quit"
+# mission arm 0 0
+20000 click 190 406
+24000 click 507 145
+29000 click 260 263
+33000 click 100 321
+36000 move 320 200
+37000 shot
+38000 click 550 445
+46000 shot
+# pages 1
+46100 click 230 445
+49100 shot
+# start
+49200 click 550 445
+109200 shot
+# stroll 60
+109300 keydown 11
+109600 key 41
+109900 keyup 11
+110200 click 400 200
+111700 shot
+117900 keydown 11
+118200 key 41
+118500 keyup 11
+118800 click 300 300
+120300 shot
+126500 keydown 11
+126800 key 41
+127100 keyup 11
+127400 click 480 320
+128900 shot
+135100 keydown 11
+135400 key 41
+135700 keyup 11
+136000 click 400 200
+137500 shot
+143700 keydown 11
+144000 key 41
+144300 keyup 11
+144600 click 300 300
+146100 shot
+152300 keydown 11
+152600 key 41
+152900 keyup 11
+153200 click 480 320
+154700 shot
+160900 keydown 11
+161200 key 41
+161500 keyup 11
+161800 click 400 200
+163300 shot
+169300 shot
+# save campone
+169400 key 71
+172400 click 60 212
+177400 key 08
+177550 key 08
+177700 key 08
+177850 key 08
+178000 key 08
+178150 key 08
+178300 key 08
+178450 key 08
+178600 key 08
+178750 key 08
+178900 key 08
+179050 key 08
+179200 key 08
+179350 key 08
+179500 key 08
+179650 key 08
+179800 key 08
+179950 key 08
+180100 key 08
+180250 key 08
+180400 key 08
+180550 key 08
+180700 key 08
+180850 key 08
+181000 text campone
+184000 shot
+184100 key 0d
+194100 shot
+194200 click 60 439
+# wait 5
+201200 shot
+# quit
+201300 quit

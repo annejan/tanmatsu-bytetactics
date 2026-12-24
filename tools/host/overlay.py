@@ -6,7 +6,8 @@
 
 The fork (components/totala/btm) is a pinned submodule and is never edited.
 TA_BADGE=1 in the environment adds the edits that fit the game into the
-badge's memory (LOW_MEMORY_EDITS).
+badge's memory (LOW_MEMORY_EDITS). TA_CHECK_POSE=1 makes a build that compares
+each answer of ta_sweet_spot.cpp with the original's, and ends at a difference.
 
 Each edit replaces one text that must occur exactly once in its file, so a
 new version of the fork that moves it stops the build here. Files that did
@@ -39,6 +40,7 @@ WALK = "only the units that exist are looked at (port/rt/ta_walk.h)"
 INLINE = "the block's start without a call"
 NO_HARNESS = "no replay harness, no modules (TA_NO_HARNESS)"
 SPEED = "the same result with fewer steps"
+CALL = "an argument in the way that its function reads it on RISC-V (elf_link.py, signature())"
 ROOM = "no unit and no wreck when memory runs low (port/rt/game/ta_room.cpp)"
 UNIT_MODEL = "LoadNative((unsigned)((void **)g_game->types.get())[{}->unitDefIndex])"
 USE_MODEL = "ta_model_use(((void **)g_game->types.get())[{}->unitDefIndex])"
@@ -351,7 +353,11 @@ EDITS = (
      "    ta_turn_set(&turn[0], angles[0], bx_sincos_table);\n    ta_turn_set(&turn[1], angles[1], bx_sincos_table);\n"
      "    ta_turn_set(&turn[2], angles[2], bx_sincos_table);\n"
      "    ta_turn_points(turn, offset, 1, delta, bx_RotatePoint2D);\n"
-     "    ta_turn_points(turn, points, count, delta, bx_RotatePoint2D);\n}\n\n/* FUNCTION: 0x4b71a7 */\n"),
+     "    ta_turn_points(turn, points, count, delta, bx_RotatePoint2D);\n}\n\n"
+     "/* The box around 0 and all points after `depth` turns. */\n"
+     "void ta_turn_box(const bx_i16 *angles, const bx_i32 *deltas, int depth, const bx_i32 *points, int count, bx_i32 *box)\n{\n"
+     "    ta_turn_box_with(angles, deltas, depth, points, count, box, bx_sincos_table, bx_RotatePoint2D);\n}\n\n"
+     "/* FUNCTION: 0x4b71a7 */\n"),
     ("src/scripts/object_state.cpp", SPEED,
      "            RotateByAngles(offset, offset, (short*)angles);\n            int count = PIECE_OBJECT(piece)->vertexCount;\n"
      "            for (int i = count - 1; i >= 0; i--)\n"
@@ -365,6 +371,20 @@ EDITS = (
     ("src/scripts/object_state.cpp", SPEED, "// FUNCTION: 0x45b150\nvoid __fastcall TransformPieces(",
      "extern \"C\" void __cdecl ta_turn_piece(const short* angles, int* offset, int* points, int count, const int* delta);\n"
      "// FUNCTION: 0x45b150\nvoid __fastcall TransformPieces("),
+    # Where a weapon aims: only the pieces that carry the one asked for are turned, and the model is posed
+    # when somebody reads its points (port/rt/game/ta_sweet_spot.cpp, also for the meaning of animDirty).
+    ("src/scripts/piece_queries.cpp", SPEED, "    if (!g_quirks.renderPoseReads)\n        PoseUnitModel((Unit*)obj);\n",
+     "    if (!g_quirks.renderPoseReads) {\n        Vec3 middle;\n"
+     "        if (ta_sweet_spot((UnitDrawView*)obj, value, &middle)) {\n"
+     "            *(Vec3*)out = ((PieceCenterObjectView*)obj)->pos + middle;\n            return;\n        }\n"
+     "        PoseUnitModel((Unit*)obj);\n    }\n"),
+    ("src/scripts/object_state.cpp", SPEED, "    if (unit->state->animDirty != 0) {\n",
+     "    if (unit->state->animDirty == 1 || unit->state->animDirty == 2) {\n"),
+    ("src/scripts/object_state.cpp", SPEED,
+     "        PoseModel(unit->state, unit->state->root, 0);\n        unit->state->animDirty = 0;\n",
+     "        PoseModel(unit->state, unit->state->root, 0);\n"
+     "#ifdef TA_CHECK_POSE\n        if (unit->state->animDirty == 2)\n            ta_pose_check(unit);\n#endif\n"
+     "        unit->state->animDirty = unit->state->animDirty == 2 ? 3 : 0;\n"),
     ("lib/bitexact/fixed_trig.c", SPEED, "    if (x == 0 && z == 0)\n        return 0;\n",
      "    if (x == 0 && z == 0)\n        return 0;\n    if (ta_angle(x, z, &k))\n        return k;\n"),
     ("lib/bitexact/ext.c", SPEED, "bx_ext bx_ext_div(bx_ext a, bx_ext b)\n{\n",
@@ -403,6 +423,16 @@ EDITS = (
      "                break; \\\n"
      "        } \\\n"
      "    } while (0)\n\n"
+     "// Wake(), but only as far as there are threads in use.\n"
+     "#define TA_WAKE(index) do { \\\n"
+     "        const unsigned ended = (index); \\\n"
+     "        int left = activeCount; \\\n"
+     "        for (int n = 0; n < 8 && (left > 0 || ta_threads_miscounted); n++) { \\\n"
+     "            if ((channels[n].state & 0xfff00000) == 0x2800000 && channels[n].waiting == ended) \\\n"
+     "                channels[n].state = 0x1000000; \\\n"
+     "            left -= channels[n].state != 0; \\\n"
+     "        } \\\n"
+     "    } while (0)\n\n"
      "// FUNCTION: 0x4b0610\nCobScript::CobScript()\n"),
     ("src/scripts/cob.cpp", SPEED, "        for (int j = 0; j < 8; j++)\n            RunThread(j, elapsed);\n",
      "        TA_RUN_THREADS(elapsed);\n"),
@@ -415,12 +445,47 @@ EDITS = (
     ("src/scripts/cob.cpp", SPEED, "                c->state = 0x2800000;\n",
      "                TA_THREAD_RUNS(c);\n                c->state = 0x2800000;\n"),
     ("src/scripts/cob.cpp", SPEED, "                c->state = 0;\n                activeCount--;\n                Wake(channel);\n",
-     "                TA_THREAD_RUNS(c);\n                c->state = 0;\n                activeCount--;\n                Wake(channel);\n"),
+     "                TA_THREAD_RUNS(c);\n                c->state = 0;\n                activeCount--;\n                TA_WAKE(channel);\n"),
+    ("src/scripts/cob.cpp", SPEED, "                        Wake(i);\n", "                        TA_WAKE(i);\n"),
     ("src/scripts/cob.cpp", SPEED, "                c->state = 0;\n                running = 0;\n                activeCount--;\n",
      "                TA_THREAD_RUNS(c);\n                c->state = 0;\n                running = 0;\n                activeCount--;\n"),
     ("src/scripts/cob.cpp", SPEED, "    activeCount = big.activeCount;\n",
      "    activeCount = big.activeCount;\n    int inUse = 0;\n    for (int n = 0; n < 8; n++)\n"
      "        inUse += channels[n].state != 0;\n    if (inUse != activeCount)\n        ta_threads_miscounted = 1;\n"),
+    ("src/map/pass_map.cpp", SPEED, "    if (left < right && top < bottom) {\n        for (int y = top; y < bottom; y++) {\n",
+     "    if (left < right && top < bottom && !ta_pass_cells(this, left, top, right, bottom)) {\n"
+     "        for (int y = top; y < bottom; y++) {\n"),
+    ("src/map/los_lines.h", SPEED, "    void GetLosLineStep(short index, unsigned short* out1, unsigned short* out2);\n",
+     "    void GetLosLineStep(short index, unsigned short* out1, unsigned short* out2)\n    {\n"
+     "        const LosStep& step = (*this)[index];\n        *out1 = step.a;\n        *out2 = step.b;\n    }\n"),
+    ("src/map/los_tables.cpp", SPEED,
+     "void LosLine::GetLosLineStep(short index, unsigned short* out1, unsigned short* out2)\n{\n"
+     "    const LosStep& step = (*this)[index];\n    *out1 = step.a;\n    *out2 = step.b;\n}\n", ""),
+    ("lib/bitexact/hypot.c", SPEED, "#include \"internal.h\"\n", "#include \"internal.h\"\n#include \"ta_fast.h\"\n\n"
+     "/* With the library's functions: a copy of them here would take 2.5 KB of internal RAM. */\n"
+     "static bx_u64 ta_divided(bx_u64 a, bx_u64 b, int *e)\n{\n"
+     "    bx_ext x, y;\n    x.m = a;\n    y.m = b;\n    x.e = y.e = 0;\n    x = bx_ext_div(x, y);\n    *e = x.e;\n    return x.m;\n}\n\n"
+     "static bx_u64 ta_rooted(bx_u64 m, int odd, int *e)\n{\n"
+     "    bx_ext x;\n    x.m = m;\n    x.e = odd;\n    x = bx_ext_sqrt(x);\n    *e = 0;\n    return x.m;\n}\n"),
+    ("lib/bitexact/hypot.c", SPEED, "    big = xb > yb ? a : b;\n",
+     "    {\n        bx_u64 quick = ta_hypot_bits(xb, yb, ta_divided, ta_rooted);\n        if (quick != 0)\n            return bx_from_bits(quick);\n    }\n"
+     "    big = xb > yb ? a : b;\n"),
+    # Declarations that differ from the definition. On x86 the bytes on the stack are the same.
+    # The least angle of a ballistic weapon: the bits of a float, declared as an int.
+    ("src/weapons/weapons.cpp", CALL, "short __stdcall SolveLaunchAngle(int dx, int dy, int dz, int a, int b);\n",
+     "static inline short SolveLaunchAngle(int dx, int dy, int dz, int speed, int angleBits)\n{\n"
+     "    float angle;\n    memcpy(&angle, &angleBits, sizeof angle);\n"
+     "    return SolveLaunchAngle(dx, dy, dz, speed, angle);\n}\n"),
+    # Where the computer player's squads look for an enemy: three ints, declared as a structure. Not inline:
+    # a squad without units asks with a place that was never set, and clang would then drop its test for that.
+    ("src/ai/ai_player.cpp", CALL, "// FUNCTION: 0x4071f0\nUnit* SquadManager::FindNearestEnemyUnit(int x,int y,int z)\n",
+     "__declspec(noinline) Unit* SquadManager::FindNearestEnemyUnit(Vec3 pos)\n{\n"
+     "    return FindNearestEnemyUnit(pos.x, pos.y, pos.z);\n}\n\n"
+     "// FUNCTION: 0x4071f0\nUnit* SquadManager::FindNearestEnemyUnit(int x,int y,int z)\n"),
+    ("src/debug/debug_lib.cpp", CALL,
+     "    BlockMapIter* InsertHinted(BlockMapIter* out, BlockMapNode* x, BlockMapNode* y, const BlockInfo* v);\n",
+     "    BlockMapIter* InsertHinted(BlockMapIter* out, BlockMapNode* x, BlockMapNode* y, const BlockInfo* v)\n    {\n"
+     "        *out = InsertHinted(x, y, *v);\n        return out;\n    }\n"),
     # The harness in the badge's library, for tools/host/rvrun (TA_HARNESS=1).
     # Its block scan, which needs SSE2 and thread storage, does not work there.
     ("src/harness/block_scan.cpp", BADGE,
@@ -598,6 +663,8 @@ DECLARING = (
     (DECLARE_SCRIPTS, ("src/scripts/unit_script_alloc.cpp", "src/scripts/cob.cpp", "src/scripts/object_state.cpp",
                        "src/units/unit_types.cpp", "src/units/units.cpp")),
     (DECLARE_SOUNDS, ("src/sound/sound.cpp",)),
+    ("struct UnitDrawView;\nstruct Vec3;\nint __stdcall ta_sweet_spot(UnitDrawView*, int, Vec3*);\n", ("src/scripts/piece_queries.cpp",)),
+    ("class PassMap;\nint ta_pass_cells(PassMap*, int, int, int, int);\n", ("src/map/pass_map.cpp",)),
     (DECLARE_FRAMES, ("src/graphics/surface.cpp", "src/gui/mouse.cpp")),
     (DECLARE_FEATURES, ("src/map/features.cpp",)),
     (DECLARE_MATCH, ("src/game/main_loop.cpp", "src/frontend/frontend.cpp", "src/frontend/campaign_menu.cpp")),
@@ -614,6 +681,10 @@ def main() -> None:
         if text.count(old) != 1:
             raise SystemExit(f"overlay: {file}: {text.count(old)} places for the edit \"{reason}\"")
         edited[file] = text.replace(old, new)
+    if os.environ.get("TA_CHECK_POSE") == "1":
+        edited["src/scripts/object_state.h"] = (
+            "#define TA_CHECK_POSE\nstruct UnitDrawView;\nvoid __cdecl ta_pose_check(UnitDrawView*);\n"
+            + (FORK / "src/scripts/object_state.h").read_text())
     for declarations, files in DECLARING:
         for file in files:
             if file in edited:

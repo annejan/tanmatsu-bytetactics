@@ -17,6 +17,9 @@ loads the fork's tool as a module, gives it ELF objects through an adapter
   duplicates   of several strong definitions of one name the first is kept
   aliases      each undefined spelling is renamed to the definition it means
   interior     a name inside another global becomes a symbol in that global
+  adapters     RISC-V only: where a caller's declaration passes or takes a
+               value in another way than the definition, a few instructions
+               between them (abi.txt); what they cannot do ends the link
   initialisers only the original's static initialisers stay, in a table that
                the port's start-up code runs
 
@@ -34,8 +37,8 @@ LIST: one object per line in link order, "<object path><TAB><source path
 relative to the fork, or empty for generated code>".
 natives FILE: one name per line that the native side of the port defines.
 Output of prep in DIR: the objects (objects.rsp lists them in order),
-ta_link_gen.S (initialiser table, absolute names), aliases.txt,
-unresolved.txt, convention.txt.
+ta_link_gen.S (initialiser table, absolute names, adapters), aliases.txt,
+unresolved.txt, convention.txt, abi.txt.
 """
 
 from __future__ import annotations
@@ -347,6 +350,167 @@ def without_convention(names: list[str], undname: str = "llvm-undname") -> dict[
     return out
 
 
+# Two declarations of one function, on RISC-V.
+#
+# On x86 every argument is on the stack, so a declaration with another type of
+# the same size works, and the callee reads as many bytes as it wants. On
+# RISC-V (ilp32f) a float is in a register of its own, a structure of more than
+# 8 bytes is passed by its address, and a char or short is trusted to be
+# extended to 32 bits already. So the callers that see another type need help.
+
+# How to make 32 bits of a type: shift left, then right.
+NARROW = {"char": (24, "srai"), "signed char": (24, "srai"), "unsigned char": (24, "srli"), "bool": (24, "srli"),
+          "short": (16, "srai"), "unsigned short": (16, "srli"), "wchar_t": (16, "srli")}
+# Structures of one register, which the callers or definitions see as an int,
+# and two names of one structure of 16 bytes.
+ONE_WORD = {"class MissionType", "struct TileOutlineSize", "union Fixed", "class FreeBlockIter", "class FreeBlockEraseIter"}
+SAME = {("struct V4i", "struct JoinGuidView")}
+
+
+def signature(text: str):
+    """(result, arguments, is a method) of a declaration by llvm-undname, or
+    None. A structure that a method returns is an argument: its place."""
+    text = re.sub(r"^(?:public|private|protected): ", "", text)
+    end = text.rfind(")")
+    if end < 0 or text[end + 1:].strip() not in ("", "const"):
+        return None
+    depth, start = 0, end
+    while True:
+        depth += {")": 1, "(": -1}.get(text[start], 0)
+        if depth == 0:
+            break
+        start -= 1
+    args, part, depth = [], "", 0
+    for ch in text[start + 1:end] + ",":
+        depth += {"(": 1, "<": 1, ")": -1, ">": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            if part.strip() not in ("", "void"):
+                args.append(part.strip())
+            part = ""
+        else:
+            part += ch
+    static = text.startswith("static ")
+    head = re.sub(r"^(?:static|virtual) ", "", text[:start])
+    depth, cut = 0, 0       # the last space outside <>: between the result and the name
+    for i, ch in enumerate(head):
+        depth += {"<": 1, ">": -1}.get(ch, 0)
+        if ch == " " and depth == 0:
+            cut = i
+    result, name = head[:cut], head[cut:].strip()
+    return result, args, "::" in name and not static
+
+
+def passed_as(text: str) -> str:
+    """A narrow type, float, double, __int64, a structure's name, or word."""
+    text = re.sub(r"\bconst\b", "", text).strip()
+    if text in NARROW or text in ("float", "double", "void"):
+        return text
+    if text in ("__int64", "unsigned __int64"):
+        return "__int64"
+    if text.endswith(("*", "&")) or "*)" in text or not text.startswith(("class ", "struct ", "union ")):
+        return "word"
+    return text
+
+
+def adapt(caller: str, callee: str | None):
+    """What must happen between a caller with one declaration and a function
+    with the other: [(register number, narrow type)] for the arguments, and
+    the narrow type of the result or None. Text: why it cannot be done.
+    callee None: a C function. Its own header says int for what is narrow."""
+    ours = signature(caller)
+    if ours is None:
+        return [], None
+    result = passed_as(ours[0])
+    if callee is None:
+        return [], result if result in NARROW else None
+    theirs = signature(callee)
+    if theirs is None:
+        return [], None
+    if not ours[1] and theirs[1] and result == "void":
+        return [], None     # only its address is used, in a virtual table or as a callback
+    lists = []
+    for kind, args, method in (ours, theirs):
+        here = [passed_as(a) for a in args]
+        if method:
+            here = ["word"] * (1 + (passed_as(kind).startswith(("class ", "struct ", "union ")))) + here
+        lists.append(here)
+    mine, other = lists
+    if len(mine) < len(other):
+        return f"{len(other)} arguments, not {len(mine)}"
+    register, work = 0, []
+    for a, b in zip(mine, other):
+        a, b = ("word" if t in ONE_WORD else t for t in (a, b))
+        if b in NARROW and (a in NARROW or a == "word"):
+            if a != b:
+                work.append((register, b))
+        elif a != b and not (b == "word" and a in NARROW) and (a, b) not in SAME:
+            return f"{a} for {b}"
+        register += {"float": 0, "double": 2, "__int64": 2}.get(b, 1)
+    given = passed_as(theirs[0])
+    if given in ("float", "double") or result in ("float", "double"):
+        if given != result and result != "void":
+            return f"a result of {given} for {result}"
+    elif given.startswith(("class ", "struct ", "union ")) and result == "word":
+        return f"a result of {given} for a pointer"
+    return work, result if result in NARROW and given != result else None
+
+
+def adapters(aliases, target_of):
+    """alias -> the name of its adapter, their code, and lines for abi.txt."""
+    text_of = without_convention(list(aliases) + [target_of(a) for a in aliases])
+    chosen, code, lines, done, wrong = {}, [], [], {}, []
+    for alias in sorted(aliases):
+        target = target_of(alias)
+        caller, callee = text_of.get(alias), text_of.get(target)
+        if caller is None or target.startswith("?") and callee is None:
+            continue
+        plan = adapt(caller, callee)
+        if isinstance(plan, str):
+            wrong.append(f"{caller} is {callee}: {plan}")
+            continue
+        args, result = plan
+        if not args and result is None:
+            continue
+        if result is not None and any(r >= 8 for r, _ in args):
+            wrong.append(f"{caller} is {callee}: a narrow result and arguments on the stack")
+            continue
+        key = (target, tuple(args), result)
+        if key not in done:
+            leaf = re.match(r"\??\??(\w+)", target)
+            name = f"ta_abi.{leaf.group(1) if leaf else 'x'}"
+            while name in done.values():
+                name += "_"
+            done[key] = name
+            code += [f".section \".text.{name}\",\"ax\"", f".globl \"{name}\"", ".balign 2",
+                     f".type \"{name}\", @function", f"\"{name}\":"]
+            # What `call` and `tail` become: two instructions of 4 bytes. They do not take a name in quotes.
+            def jump(link):
+                return [".option push", ".option norvc", f"    .reloc ., R_RISCV_CALL_PLT, \"{plain(target)}\"",
+                        "    auipc t1, 0", f"    jalr {link}, 0(t1)", ".option pop"]
+            for register, kind in args:
+                shift, right = NARROW[kind]
+                reg = f"a{register}" if register < 8 else "t0"
+                if register >= 8:
+                    code.append(f"    lw t0, {4 * (register - 8)}(sp)")
+                code += [f"    slli {reg}, {reg}, {shift}", f"    {right} {reg}, {reg}, {shift}"]
+                if register >= 8:
+                    code.append(f"    sw t0, {4 * (register - 8)}(sp)")
+            if result is None:
+                code += jump("zero")
+            else:
+                shift, right = NARROW[result]
+                code += ["    addi sp, sp, -16", "    sw ra, 12(sp)", *jump("ra"),
+                         f"    slli a0, a0, {shift}", f"    {right} a0, a0, {shift}",
+                         "    lw ra, 12(sp)", "    addi sp, sp, 16", "    ret"]
+        chosen[alias] = done[key]
+        lines.append(f"{done[key]}\t{caller}\t{callee or target}\t"
+                     + ", ".join([f"argument {r}: {k}" for r, k in args] + ([f"result: {result}"] if result else [])))
+    if wrong:
+        raise SystemExit("elf_link: declarations that do not fit their definition on RISC-V; correct them in overlay.py:\n  "
+                         + "\n  ".join(wrong))
+    return chosen, code, lines
+
+
 def one_convention(fork, adapter, objects, annotated):
     """RISC-V has one calling convention, so clang writes __cdecl (`A`) into
     every mangled name, where the fork's tables have x86's __stdcall (`G`)
@@ -510,6 +674,10 @@ def cmd_prep(args) -> None:
         interior_names.add(name)
         interior_done += 1
 
+    adapted, adapter_code, adapter_lines = {}, [], []
+    if adapter.elf(objects[0]).machine == EM_RISCV:
+        adapted, adapter_code, adapter_lines = adapters(aliases, target_of)
+
     convention = []
     unresolved = defaultdict(list)
     final = []
@@ -528,7 +696,7 @@ def cmd_prep(args) -> None:
                 continue
             new = target_of(name)
             if new != elf_name(name):
-                renames[elf_name(name)] = new
+                renames[elf_name(name)] = adapted.get(name, new)
                 popped = stdcall_bytes(name)
                 if popped and coff_name(new) in actual:
                     convention.append(f"{source[path]}: {name} -> {new}: caller expects {popped} bytes popped")
@@ -560,12 +728,14 @@ def cmd_prep(args) -> None:
     lines += ["    .4byte 0", ""]
     for name in sorted(absolute):
         lines += [f".globl \"{plain(elf_name(name))}\"", f".set \"{plain(elf_name(name))}\", {absolute[name]}"]
+    lines += adapter_code
     (out / "ta_link_gen.S").write_text("\n".join(lines) + "\n")
     (out / "objects.rsp").write_text("".join(f"{p}\n" for p in final))
     (out / "aliases.txt").write_text("".join(f"{a}\t{target_of(a)}\n" for a in sorted(aliases)))
     (out / "unresolved.txt").write_text(
         "".join(f"{name}\t{len(files)}\t{' '.join(sorted(set(files))[:4])}\n" for name, files in sorted(unresolved.items())))
     (out / "convention.txt").write_text("".join(line + "\n" for line in sorted(set(convention))))
+    (out / "abi.txt").write_text("".join(line + "\n" for line in adapter_lines))
     (out / "initialisers.txt").write_text(
         "".join(f"run\t{name}\n" for name in table) + "".join(f"dropped\t{src}\t{sec}\n" for src, sec in init_dropped))
 
@@ -574,7 +744,7 @@ def cmd_prep(args) -> None:
     say(f"{len(aliases)} aliases; {interior_done} of {len(interior)} interior names placed; {len(absolute)} absolute; {bound} library members bound")
     say(f"initialisers: {len(table)} run, dropped from {len({s for s, _ in init_dropped})} files")
     say(f"{len(unresolved)} names defined by no game object and no native name (see unresolved.txt); "
-        f"{len(set(convention))} convention warnings")
+        f"{len(set(convention))} convention warnings; {len(adapter_lines)} spellings through an adapter (abi.txt)")
 
 
 def main() -> None:

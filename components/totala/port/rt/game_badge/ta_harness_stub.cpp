@@ -39,7 +39,11 @@ void __stdcall HarnessInit(char* cmdLine)
     s_viewState = host_wall_seconds();
     Quirks set;
     char error[200];
-    QuirksParse("3.1c", &set, error, sizeof error);
+    // As version 3.1c, with one exception: when the computer player's scouts find
+    // no enemy unit, the original reads through a null pointer, and that ends the
+    // game. The quirk only skips that. It changes nothing in any other case.
+    if (!QuirksParse("3.1c +ai.patrol-null-enemy-skip", &set, error, sizeof error))
+        QuirksParse("3.1c", &set, error, sizeof error);
     g_quirks = set;
 }
 

@@ -29,7 +29,12 @@ Nothing of it goes into the program.
 RISCV_GCC, the badge's C compiler (default: the newest under
 ~/.espressif/tools/riscv32-esp-elf). It links the object; clang compiles it.
 TA_CHECK_WALK, "1": a walk over the units that leaves one out ends the program
-(port/rt/ta_walk.h).
+(port/rt/ta_walk.h), and so does a square of a pass map that differs from the
+original's (port/rt/game/ta_pass_cells.cpp).
+TA_CHECK_POSE, "1": the same for where a weapon aims (ta_sweet_spot.cpp).
+TA_SSE, "1": a PC build that counts with floats of 32 bits as the badge does.
+The normal one uses the x87 as the original does, which keeps more bits in the
+middle of a sum. tools/host/badge_sim_test.sh compares the badge with it.
 TA_OUT, another build folder (then: ninja -C that folder).
 
 Run the generator again when a source file is added or removed, or when an
@@ -65,7 +70,7 @@ GAME_COMMON = (
     f"-isystem {SRC}/lib/wasmloader -isystem {SRC}/third_party/wasmtime/include "
     f"-I{TA}/port/rt -I{SRC}/include -I{SRC}/link -I{SRC}/src -I{SRC}/lib/bitexact -I{SRC} -w")
 # -mrtd: __stdcall is the default calling convention, as with the fork's /Gz.
-GAME_CC = "-mno-sse -mrtd"
+GAME_CC = ("-msse2 -mfpmath=sse" if os.environ.get("TA_SSE") == "1" else "-mno-sse") + " -mrtd"
 # The fork compiles its bit-exact library for SSE2 and with the C convention.
 BITEXACT_CC = "-msse2 -mfpmath=sse"
 # -fcheck-new: the game's pools answer 0 from operator new when they are full

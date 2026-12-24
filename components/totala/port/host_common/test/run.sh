@@ -72,6 +72,9 @@ else
     diff "$tmp/before.txt" "$tmp/after.txt" || true
     fail=1
 fi
+# The lists of names in ta_path.c, which only the badge uses.
+echo "== names.sh"
+"$here/names.sh" || fail=1
 cp "$tmp/stderr.txt" "$out/last-stderr.txt"
 [ $fail = 0 ] && echo "ALL TESTS PASSED" || echo "SOME TESTS FAILED"
 exit $fail

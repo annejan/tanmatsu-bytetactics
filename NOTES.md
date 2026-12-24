@@ -702,8 +702,9 @@ Crossing, no sound:
 - A separate settings folder (`TA_HOME`) makes loading very slow on the badge:
   230 to 250 s in place of about 20 s. The index of file names in memory
   (`ta_path.c`) only works when the settings are in the game's folder, as they
-  are for every player. Time scripts for that, and leave 3 s between lines of
-  typing: the game creates 5 units a second, and keys typed meanwhile are lost.
+  are for every player (build 4 changes that, see there). Time scripts for
+  that, and leave 3 s between lines of typing: the game creates 5 units a
+  second, and keys typed meanwhile are lost.
 
 ## Build 3 on the badge (2026-12-24, `log11.txt`, `log12.txt`, build `b5`)
 
@@ -725,3 +726,144 @@ The same script as the big battle with build 2 (`army5.txt`), no sound:
   conversion, and the flip takes 0.3 ms.
 - A saved game with 143 units (209,891 bytes) loaded with all its units, at the
   same tick. It starts paused, as the original does: Fn + P.
+
+## Build 4 (2026-12-24), not run on a badge yet
+
+`application.bin` 2,420,352 bytes of 3,276,800, SHA-256 `40d7528e...`; copies in
+`host/build/fb/b7.bin` and `b7.elf`. Every number below is from the PC, from the
+cache model (marked "model") or from the ELF file. None is from a badge.
+
+### Faults that only the badge had, also in 0.1.0 and 0.1.1
+
+The fork declares some functions in another way than it defines them. On x86 all
+arguments are on the stack, so that works. On RISC-V a float has its own registers,
+a structure of more than 8 bytes goes by its address, and a `short` or `char` is
+trusted to be extended already. `elf_link.py` joined such names without a word.
+
+- **Ballistic weapons decided wrongly whether they can reach a target.**
+  `SolveLaunchAngle()` got its least angle as an int and read a float register.
+- **The computer player's squads looked for the nearest enemy from a wrong place.**
+  `FindNearestEnemyUnit()` got the address of a place and read it as x, y and z.
+- `BlockMap::InsertHinted()` returned a pointer that its caller read and that was
+  never set. No effect of this one was seen.
+- The first two change the game on the badge: battles go another way than in 0.1.1.
+
+Now `overlay.py` corrects these three (reason `CALL`). For a `short` or `char`,
+`elf_link.py` puts a few instructions between the caller and the function: 35
+spellings, listed in `link/abi.txt`. Any other difference ends the link with a list.
+Only names that the link has to join are checked. A call through a pointer of
+another type is not.
+
+### The badge does not play exactly as the original
+
+- The PC build uses the x87, as the original does. That keeps more bits in the
+  middle of a sum of floats. The badge does not, so the last bits of speeds, energy
+  and metal differ, and after some hundred ticks the match does too.
+- So `SIMULATION SAME` of `sim_test.sh` says that the PC build has not changed. It
+  says nothing about the badge's library.
+- **`TA_SSE=1`** (`gen_build.py`) makes a PC build that counts as the badge does.
+  The badge's library must be equal to it, and `tools/host/badge_sim_test.sh` tests
+  that in `rvrun` in about a minute. Run it after each change of the overlay,
+  `port/rt` or `elf_link.py`. The library of 0.1.1 fails it: campaign1 from tick
+  429, coast from 337, moon from 225.
+- `tools/host/sim/expected_sse.txt` has the whole matches of that PC build
+  (`WANT=` of `sim_test.sh`).
+- The badge could not play in step with an original PC over a network. The port
+  has no network play.
+
+### Decisions
+
+- **Where a weapon aims** (`port/rt/game/ta_sweet_spot.cpp`): only the asked piece
+  and the pieces that carry it are turned, and the answer is kept until something
+  changes. The model is posed when somebody reads its points. 8 KB of PSRAM.
+- **Pass maps** (`ta_pass_cells.cpp`): each cell around something that moved is
+  judged once for each move class.
+- `hypot` and flat arc cosines with integers (`ta_fast.h`), and the scripts' `Wake()`
+  stops after the last thread in use.
+- **216 functions of the game are in internal RAM** (139 in build 3). The block of 75
+  in `internal_code.txt` gives only about 0.25 ms a step (model): take it out first
+  when internal RAM is short.
+- **A separate settings folder** (`TA_HOME`) has its own list of names in
+  `ta_path.c`, so names that do not exist are no longer asked of the card.
+- **One quirk is on** on the badge, `ai.patrol-null-enemy-skip`. Without it the game
+  ends when the computer player's scouts find no enemy unit. The PC build stays as
+  version 3.1c.
+- Checking builds: `TA_CHECK_POSE=1` compares each aim with the original way, and
+  now moves the points of a model that is not posed far away, so that a reader that
+  forgets to pose it shows. `TA_CHECK_WALK=1` also checks the pass maps.
+
+### Campaign
+
+`tools/host/campaign` plays missions by script (its README). With the badge's sizes
+and heap on the PC, 167 of all 175 missions start, play 14 s and save. 8 are refused
+as too large. No crash. Not fixed, and why:
+
+- **The save check asks for too little** in 32 of 167 missions, by up to 803 KB. The
+  missing part is the buffer that packs a piece of the saved game. Without it the
+  game writes that piece unpacked, and those saves loaded. A higher number would
+  refuse saves that work. The least free heap in such a save was 340 KB.
+- **Eight missions are too large.** Arm's Core Contingency cannot be started at its
+  first mission, and neither side's can be finished. They need more memory than there
+  is. The refusal comes after Start in the briefing; a mark in the list of missions
+  would be a new feature.
+- **The two original campaigns end at the main menu without a picture**, because
+  the port has no movies. An end screen would be a new feature too.
+- A loaded game is paused with empty bars until Pause is pressed. Older PC builds of
+  the port do the same. Not looked into.
+
+### Memory against build 3
+
+| | build 3 (`b6`) | build 4 (`b7`) |
+|---|---|---|
+| code in internal RAM | 133,400 bytes | 139,960 bytes |
+| all static internal RAM | | 6.4 KB more |
+| static PSRAM | 184,452 bytes | 192,644 bytes |
+
+By that sum the least free internal RAM of the big battle goes from 223 to about
+216 KB.
+
+### Measured on the PC
+
+- `sim_test.sh`: SIMULATION SAME (5 matches), the normal and the checking build.
+- `badge_sim_test.sh`: BADGE SIMULATION SAME, 1,200 ticks; also once with 3,000 ticks
+  (the matches end at 1,700 to 3,000 there). These matches do not save.
+- 100 units a side, 600 ticks: trace, sound, events and ui of the badge's library are
+  equal to the `TA_SSE=1` build.
+- 7 random battles with about 150 units, 1,080 or 1,300 ticks: the PC build before
+  and after these corrections and the checking build are equal, with 98 or 120
+  pictures each. An eighth did not start in any of them: its map is too large for
+  the test's memory. Two of the 7 were also played by the badge's library: same
+  trace as `TA_SSE=1`. In one of these, 60 pictures differ by 134 points of the small
+  map from the `TA_SSE=1` build. The normal PC build draws those points as the
+  badge's library does. Why the third one does not was not looked into.
+- A saved game that crashed in the scouts' timer plays on with the quirk.
+- The badge's library as shipped, in `rvrun`: the skirmish with the wind generator,
+  exit 0, pictures looked at.
+- `maths_test.sh`: SAME, 20 million rounds. The tests of host_common, host_sdl, render,
+  host_tanmatsu, host_audio, crt and libcxx5 pass.
+- Model, 100 units a side, one step, before the corrections above:
+
+  | | build 3 | build 4 |
+  |---|---|---|
+  | units | 20.2 ms | 9.9 ms |
+  | where weapons aim, a part of it | 9.5 ms | 1.1 ms |
+  | one picture | 16.4 ms | 16.3 ms |
+
+  The model was too kind by about a half for build 3. The battle itself is another
+  one now, so do not compare single moments with older logs.
+- Failed questions to the card while a skirmish loads with two folders: 8,435 before,
+  2 after (FAT is emulated in that test).
+
+### To measure on the badge
+
+1. `army5.txt` as for `log11.txt`: the `time:` lines. Units took 32 to 42 ms a step in
+   the worst part. A guess by the profile's shares is about 24 ms.
+2. `mem` and `alive`: the least free internal RAM, about 216 KB expected, also with
+   music.
+3. Load a match with `TA_HOME=/sd/totala/test`: about 20 s is the hope, 230 to 250 s it
+   was. If it is slow, look for `path: cannot read all names`.
+4. The campaign, twice, with `badge_play_save.txt` and `badge_load_play.txt`
+   (`tools/host/campaign/README.md`).
+5. A skirmish against the computer by a human: do artillery and tanks with ballistic
+   guns fire at what is in reach, and do the computer's squads attack? The opponent
+   may be harder than in 0.1.1.

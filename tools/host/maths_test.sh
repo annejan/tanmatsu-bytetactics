@@ -9,5 +9,5 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"; bx="$root/components/totala/btm/lib
 out="$root/host/build/${MATHS_OUT:-maths}"; mkdir -p "$out"
 python3 -I "$root/components/totala/btm/tools/bitexact_tables.py" "$out/tables.c"
 gcc -O2 -msse2 -mfpmath=sse -ffp-contract=off -fwrapv -fno-strict-aliasing -I"$bx" -I"$root/components/totala/port/rt" \
-    "$root/tools/host/maths_test.c" "$bx"/{acos,ext,dd,fixed_trig,sqrt}.c "$out/tables.c" -o "$out/maths_test"
+    "$root/tools/host/maths_test.c" "$bx"/{acos,ext,dd,fixed_trig,hypot,sqrt}.c "$out/tables.c" -o "$out/maths_test"
 "$out/maths_test" "${MATHS_ROUNDS:-20000000}"

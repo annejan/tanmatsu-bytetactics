@@ -7,7 +7,7 @@
  * looked up one by one below a root: first with the game's own spelling,
  * then by reading the folder and comparing without regard to letter case.
  * Nothing is cached, so a file made a moment ago is found (the badge build
- * keeps one list of names: TA_PATH_ROOT_NAMES).
+ * keeps the names directly below each root: TA_PATH_ROOT_NAMES).
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -34,10 +34,11 @@
 #endif
 
 /*
- * Set to 1 to keep the names in the game's folder in memory. The game asks
- * for every file on disk before it looks in its archives, and nearly all of
- * those files are in folders that are not there: such a question then costs
- * no read of the card. Only used when the data root is the home root.
+ * Set to 1 to keep the names directly below each root in memory. The game
+ * asks for every file on disk before it looks in its archives, and nearly
+ * all of those files are in folders that are not there: such a question then
+ * costs no read of the card. One list when the data root is the home root,
+ * else one for each.
  */
 #ifndef TA_PATH_ROOT_NAMES
 #ifdef ESP_PLATFORM
@@ -281,85 +282,136 @@ static int gp_join(const struct gpath *gp, char *out, size_t size)
     return (int)len;
 }
 
-/* ---- the names in the game's folder ---- */
+/* ---- the names directly below the roots ---- */
+
+#define HOME 0      /* the number of a root, as locate() answers it */
+#define DATA 1      /* only when it is not the home root */
 
 #if TA_PATH_ROOT_NAMES
-static pthread_mutex_t g_names_lock = PTHREAD_MUTEX_INITIALIZER;
-static char *g_names;               /* each name ends in a zero */
-static size_t g_names_len, g_names_cap;
-static int g_names_state;           /* 0 not read yet, 1 in use, -1 failed: every name may exist */
+struct names {
+    char *text;                     /* each name ends in a zero */
+    size_t len, cap;
+    int state;                      /* 0 not read yet, 1 in use, -1 failed: every name may exist */
+};
 
-static int names_has(const char *name)
+static pthread_mutex_t g_names_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct names g_names[2];     /* HOME and DATA */
+
+static int names_has(const struct names *l, const char *name)
 {
-    for (size_t at = 0; at < g_names_len; at += strlen(g_names + at) + 1)
-        if (name_eq(g_names + at, name))
+    for (size_t at = 0; at < l->len; at += strlen(l->text + at) + 1)
+        if (name_eq(l->text + at, name))
             return 1;
     return 0;
 }
 
-static void names_add(const char *name)
+static void names_add(struct names *l, const char *name)
 {
     size_t n = strlen(name) + 1;
 
-    if (g_names_len + n > g_names_cap) {
-        size_t cap = g_names_cap * 2 + n + 1024;
-        char *grown = realloc(g_names, cap);
+    if (l->len + n > l->cap) {
+        size_t cap = l->cap * 2 + n + 1024;
+        char *grown = realloc(l->text, cap);
 
         if (grown == NULL) {
-            g_names_state = -1;
+            l->state = -1;
             return;
         }
-        g_names = grown;
-        g_names_cap = cap;
+        l->text = grown;
+        l->cap = cap;
     }
-    memcpy(g_names + g_names_len, name, n);
-    g_names_len += n;
+    memcpy(l->text + l->len, name, n);
+    l->len += n;
 }
 
-static void names_read(void)
+static void names_read(int root)
 {
-    DIR *d = opendir(ta_home_dir());
-    struct dirent *e;
+    struct names *l = &g_names[root];
+    DIR *d = opendir(root == HOME ? ta_home_dir() : ta_data_dir());
+    struct dirent *e = NULL;
+    int error;
 
-    g_names_state = d != NULL ? 1 : -1;
+    l->state = d != NULL ? 1 : -1;
     if (d == NULL)
         return;
-    while (g_names_state == 1 && (e = readdir(d)) != NULL)
-        names_add(e->d_name);
+    errno = 0;
+    while (l->state == 1 && (e = readdir(d)) != NULL)
+        names_add(l, e->d_name);
+    error = errno;
     closedir(d);
+    if (ta_roots_same())
+        return;
+    if (l->state == 1 && error != 0) {
+        /* Half a list would hide the files of the other half. */
+        l->state = -1;
+        ta_log("path: cannot read all names of the %s folder (error %d)", root == HOME ? "settings" : "game's", error);
+    }
+    /* host_settings.c makes these without ta_path_write(). */
+    if (root == HOME && l->state == 1)
+        names_add(l, "settings.ini");
+    if (root == HOME && l->state == 1)
+        names_add(l, "settings.ini.tmp");
 }
 
 /*
- * 0 when the game's folder has no entry of this name. An entry that was
- * removed still counts as there: then the file system answers.
+ * 1 for a name that FAT also finds under another spelling than a list has:
+ * letters outside ASCII in the other case, a short name (GAMEDA~1), dots and
+ * spaces at the end.
  */
-static int root_may_have(const char *name)
+static int other_spelling(const char *name)
 {
-    int may;
+    size_t n = strlen(name);
 
-    if (!ta_roots_same())
+    if (n > 0 && (name[n - 1] == '.' || name[n - 1] == ' '))
         return 1;
-    pthread_mutex_lock(&g_names_lock);
-    if (g_names_state == 0)
-        names_read();
-    may = g_names_state < 0 || names_has(name);
-    pthread_mutex_unlock(&g_names_lock);
-    return may;
+    for (; *name != '\0'; name++)
+        if ((unsigned char)*name >= 0x80 || *name == '~')
+            return 1;
+    return 0;
 }
 
-/* An entry of this name may be made now. */
-static void root_will_have(const char *name)
+/*
+ * 0 when the root's folder has no entry of this name. An entry that was
+ * removed still counts as there: then the file system answers.
+ */
+static int root_may_have(int root, const char *name)
 {
+    struct names *l = &g_names[root];
+    int may;
+
     pthread_mutex_lock(&g_names_lock);
-    if (g_names_state == 0)
-        names_read();
-    if (g_names_state == 1 && !names_has(name))
-        names_add(name);
+    if (l->state == 0)
+        names_read(root);
+    may = l->state < 0 || names_has(l, name);
+    pthread_mutex_unlock(&g_names_lock);
+    return may || (!ta_roots_same() && other_spelling(name));
+}
+
+/* An entry of this name may be made in the home root now. */
+static void home_will_have(const char *name)
+{
+    struct names *l = &g_names[HOME];
+    char made[NAME_LEN + 1];
+    size_t n = strlen(name);
+
+    if (!ta_roots_same()) {
+        /* FAT makes the entry without them. */
+        while (n > 0 && (name[n - 1] == '.' || name[n - 1] == ' '))
+            n--;
+        memcpy(made, name, n);
+        made[n] = '\0';
+        name = made;
+    }
+    pthread_mutex_lock(&g_names_lock);
+    if (l->state == 0)
+        names_read(HOME);
+    if (l->state == 1 && !names_has(l, name))
+        names_add(l, name);
     pthread_mutex_unlock(&g_names_lock);
 }
 #else
-#define root_may_have(name) 1
-#define root_will_have(name) ((void)0)
+#define root_may_have(root, name) 1
+#define home_will_have(name) ((void)0)
 #endif
 
 /* ---- host folders ---- */
@@ -440,12 +492,10 @@ static int locate(const struct gpath *gp, char *out, size_t size, struct stat *s
 {
     int roots = ta_roots_same() ? 1 : 2;
 
-    if (gp->n > 1 && !root_may_have(gp->part[1]))
-        return -1;
-    for (int r = 0; r < roots; r++) {
-        const char *root = r == 0 ? ta_home_dir() : ta_data_dir();
+    for (int r = HOME; r < roots; r++) {
+        const char *root = r == HOME ? ta_home_dir() : ta_data_dir();
 
-        if (strlen(root) >= size)
+        if (strlen(root) >= size || (gp->n > 1 && !root_may_have(r, gp->part[1])))
             continue;
         strcpy(out, root);
         if (gp->n == 1) {
@@ -543,7 +593,7 @@ int ta_path_write(const char *game_path, char *out, size_t out_size, int copy_up
         return -1;
     strcpy(host, home);
     if (gp.n > 1) {
-        root_will_have(gp.part[1]);
+        home_will_have(gp.part[1]);
         /* The folders above the last part: reuse what is there, make the rest. */
         parents = gp.n - 2;
         found = walk(host, sizeof host, gp.part + 1, parents, &st);
@@ -568,7 +618,7 @@ int ta_path_write(const char *game_path, char *out, size_t out_size, int copy_up
         if (found == 0) {
             name = gp.part[gp.n - 1];
             len = strlen(host);
-            if (copy_up && locate(&gp, data, sizeof data, &st) == 1 && S_ISREG(st.st_mode)) {
+            if (copy_up && locate(&gp, data, sizeof data, &st) == DATA && S_ISREG(st.st_mode)) {
                 name = strrchr(data, '/') + 1;
                 if (len + strlen(name) + 2 > sizeof host)
                     return -1;
@@ -757,10 +807,12 @@ static ta_dir *dir_open(const char *pattern, int dots)
         dots = 0;
     } else {
         roots = ta_roots_same() ? 1 : 2;
-        for (int r = 0; r < roots; r++) {
-            const char *root = r == 0 ? ta_home_dir() : ta_data_dir();
+        for (int r = HOME; r < roots; r++) {
+            const char *root = r == HOME ? ta_home_dir() : ta_data_dir();
 
             if (strlen(root) >= sizeof host)
+                continue;
+            if (roots == 2 && gp.n > 1 && !root_may_have(r, gp.part[1]))
                 continue;
             strcpy(host, root);
             if (gp.n == 1 ? stat(host, &st) != 0 : walk(host, sizeof host, gp.part + 1, gp.n - 1, &st) != gp.n - 1)
@@ -770,8 +822,8 @@ static ta_dir *dir_open(const char *pattern, int dots)
             if (!found)
                 folder = st;
             found = 1;
-            kept = r == 0 ? 0 : d->count;
-            dir_scan(d, host, leaf, kept, r == 1 && ta_data_read_only());
+            kept = r == HOME ? 0 : d->count;
+            dir_scan(d, host, leaf, kept, r == DATA && ta_data_read_only());
         }
         if (!found) {
             free(d->e);

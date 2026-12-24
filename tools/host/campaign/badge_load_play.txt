@@ -1,0 +1,53 @@
+# campaign.py --badge "menuload;wait 5;pause;stroll 60;wait 5;quit"
+# menuload
+20000 click 190 406
+24000 click 507 270
+29000 shot
+29100 click 485 366
+89100 shot
+# wait 5
+94200 shot
+# pause
+94300 key 13
+95800 shot
+# stroll 60
+95900 keydown 11
+96200 key 41
+96500 keyup 11
+96800 click 400 200
+98300 shot
+104500 keydown 11
+104800 key 41
+105100 keyup 11
+105400 click 300 300
+106900 shot
+113100 keydown 11
+113400 key 41
+113700 keyup 11
+114000 click 480 320
+115500 shot
+121700 keydown 11
+122000 key 41
+122300 keyup 11
+122600 click 400 200
+124100 shot
+130300 keydown 11
+130600 key 41
+130900 keyup 11
+131200 click 300 300
+132700 shot
+138900 keydown 11
+139200 key 41
+139500 keyup 11
+139800 click 480 320
+141300 shot
+147500 keydown 11
+147800 key 41
+148100 keyup 11
+148400 click 400 200
+149900 shot
+155900 shot
+# wait 5
+161000 shot
+# quit
+161100 quit

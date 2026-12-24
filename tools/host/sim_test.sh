@@ -6,13 +6,17 @@
 #
 #   tools/host/sim_test.sh [record]     TA_BIN: another build of the program. LIMIT_S: seconds for a match (300)
 #
+# WANT: another list of results. tools/host/sim/expected_sse.txt is for a build
+# with TA_SSE=1 (gen_build.py), which plays as the badge does. This script does
+# not run the badge's code: tools/host/badge_sim_test.sh does.
+#
 # The game's test mode writes a hash of the state after each phase of each
 # tick (trace.txt), and the sounds, events and interface calls it asked for.
 # tools/host/sim/expected.txt has the checksums of those files: they must
 # change only with a change that is meant to change the game's behaviour.
 set -u
 cd "$(dirname "$0")/../.."
-bin="$(realpath "${TA_BIN:-host/build/pc/totala}")"; out="$PWD/host/build/${SIM_OUT:-sim}"; want="$PWD/tools/host/sim/expected.txt"
+bin="$(realpath "${TA_BIN:-host/build/pc/totala}")"; out="$PWD/host/build/${SIM_OUT:-sim}"; want="$(realpath "${WANT:-tools/host/sim/expected.txt}")"
 rm -rf "$out"; mkdir -p "$out"
 one() {
     local name; name="$(basename "$1" .scn)"
