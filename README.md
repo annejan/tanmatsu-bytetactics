@@ -20,12 +20,15 @@ An early version, first played on a Tanmatsu on 2026-12-23.
 - The picture is 640x480, in the middle of the screen. In that skirmish it
   ran at about 23 to 33 pictures a second.
 - Not there yet: movies, network play.
-- A match with 143 units runs at full speed and about 30 pictures a second. In
-  a battle of 280 units it is slow for the first minute: 4 to 7 pictures a
-  second, and the match at 60 to 75% of its speed.
-- Saving and loading work, also with 143 units.
-- Not tested yet on the badge: the campaign. Nobody has checked the music by
-  ear yet.
+- A match with 140 units runs at full speed and about 35 pictures a second. In
+  a battle of 200 to 260 units the match keeps its speed, or nearly, but there
+  are only 7 to 9 pictures a second.
+- Saving and loading work, also with 143 units. A loaded game starts paused.
+- The campaign works: the first Arm mission was started, played for two
+  minutes, saved and loaded on the badge. The other missions were only started
+  on a PC, with the badge's memory. Nobody has checked the music by ear yet.
+- After the last mission of the two original campaigns the main menu appears,
+  because there are no movies.
 - In a skirmish each player can have 100 to 200 units: as many as the map
   leaves memory for. In a very large battle the game can refuse to save, with
   a message, or leave out orders that are queued with Shift. Save earlier.

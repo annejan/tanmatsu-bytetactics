@@ -699,7 +699,7 @@ Crossing, no sound:
   `bx_RotatePoint2D` (the emulated 80-bit maths), called by `TransformPieces`
   through `PoseModel`, mostly for `GetSweetSpot`: where a weapon aims.
 - A save of 143 units took 1,993 KB; the check had said 1,735 KB. Corrected.
-- A separate settings folder (`TA_HOME`) makes loading very slow on the badge:
+- (Up to build 3.) A separate settings folder (`TA_HOME`) makes loading very slow on the badge:
   230 to 250 s in place of about 20 s. The index of file names in memory
   (`ta_path.c`) only works when the settings are in the game's folder, as they
   are for every player (build 4 changes that, see there). Time scripts for
@@ -727,11 +727,12 @@ The same script as the big battle with build 2 (`army5.txt`), no sound:
 - A saved game with 143 units (209,891 bytes) loaded with all its units, at the
   same tick. It starts paused, as the original does: Fn + P.
 
-## Build 4 (2026-12-24), not run on a badge yet
+## Build 4 (2026-12-24)
 
 `application.bin` 2,420,352 bytes of 3,276,800, SHA-256 `40d7528e...`; copies in
 `host/build/fb/b7.bin` and `b7.elf`. Every number below is from the PC, from the
-cache model (marked "model") or from the ELF file. None is from a badge.
+cache model (marked "model") or from the ELF file. The badge's numbers are in "Build 4
+on the badge".
 
 ### Faults that only the badge had, also in 0.1.0 and 0.1.1
 
@@ -867,3 +868,32 @@ By that sum the least free internal RAM of the big battle goes from 223 to about
 5. A skirmish against the computer by a human: do artillery and tanks with ballistic
    guns fire at what is in reach, and do the computer's squads attack? The opponent
    may be harder than in 0.1.1.
+
+## Build 4 on the badge (2026-12-24, `log13.txt`, `p13.bin`, build `b7`)
+
+The big battle again (`army7.txt`: the same steps as `army5.txt`, 250 s earlier),
+no sound, exit code 0. It is another battle than with build 3, because the weapons
+and the computer player now work as they should.
+
+| | build 3 | build 4 |
+|---|---|---|
+| about 140 units, no fight | 32 to 34 pictures/s | 34 to 36 |
+| the fight, more than 200 units | 4 to 7 pictures/s, 17 to 23 steps/s | 7 to 9 pictures/s, 30 steps/s (25 in the 10 s in which the enemy's units were made) |
+| 146 to 149 units | 10 pictures/s, 25 steps/s (151 units) | 19 to 22 pictures/s, 30 steps/s |
+| about 110 units | 26 to 28 pictures/s | 28 to 31 |
+| units part of a step with 206 to 239 units | 29 to 42 ms | 16 to 17 ms |
+| least free PSRAM, heartbeat lines | 2,405 KB | 2,330 KB |
+| least free internal RAM | 223 KB | 216 KB |
+
+- With a separate settings folder the menu was there within 12 s and the match loaded in
+  about 18 s (it took 210 to 250 s). Scripts do not need the long waits any more.
+- The profile of the fight is flat now: `memcpy` 10%, nothing else above 3%.
+
+The campaign (`log14.txt`): the first Arm mission with `badge_play_save.txt`, build `b7`.
+Full speed, 38 to 53 pictures/s, least free PSRAM 6,100 KB, a save of 31,322 bytes, exit
+code 0. Then `badge_load_play.txt` with the release file of 0.1.2 (`353d8754...`): the
+save loads, Pause starts it and the units go on. Pictures of both were looked at.
+
+`badge_sim_test.sh` needs an `rvrun` folder made from the library with `TA_HARNESS=1`.
+With the ordinary library the game waits in its menu until the time limit, and the
+test says DIFFERS with exit code 124 and no trace.
