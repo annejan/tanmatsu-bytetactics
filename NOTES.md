@@ -532,3 +532,27 @@ played with 0 gaps; nobody has listened to it.
   more, music about 0.2 MB, the profiler 256 KB; the rest is not explained.
 - Human's second session with build 1 (785 s, "game felt good"): from 28
   pictures/s to 17 as the match grew, least free PSRAM 6,665 KB.
+
+## Version 0.1.0 on the badge, armies by script (2026-12-24)
+
+Release 0.1.0 is tag `v0.1.0`; app repository pull request 352, merged. Its
+binary is built on the PC: the link step needs the original `TotalA.exe`, so
+GitHub Actions cannot build it.
+
+Runs of build 2 with `+ARM* 0` and `+COR* 1` typed by a script, Canal
+Crossing, no sound:
+
+| Units | Pictures/s | Ticks/s | Least free PSRAM |
+|---|---|---|---|
+| 143, no fight | 21 | about 30 (full speed) | 2.6 MB before a save |
+| 280 to 230, a fight | 1 | about 5 | 1.4 MB |
+
+- The fight's profile: more than half of all samples are below
+  `bx_RotatePoint2D` (the emulated 80-bit maths), called by `TransformPieces`
+  through `PoseModel`, mostly for `GetSweetSpot`: where a weapon aims.
+- A save of 143 units took 1,993 KB; the check had said 1,735 KB. Corrected.
+- A separate settings folder (`TA_HOME`) makes loading very slow on the badge:
+  230 to 250 s in place of about 20 s. The index of file names in memory
+  (`ta_path.c`) only works when the settings are in the game's folder, as they
+  are for every player. Time scripts for that, and leave 3 s between lines of
+  typing: the game creates 5 units a second, and keys typed meanwhile are lost.
