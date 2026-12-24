@@ -548,7 +548,7 @@ free 281 KB.
   (`TransformPieces()` down to `bx_RotatePoint2D()`): doubles, in software.
 - The picture path is a small part there. With few units it is the largest.
 
-## Build 3 (2026-12-24), not run on a badge yet
+## Build 3 (2026-12-24)
 
 `application.bin` 2,409,360 bytes of 3,276,800, SHA-256 `c0246ec8...`; copies in
 `host/build/fb/b6.bin` and `b6.elf`. (`b5.bin`, `986c2c9c...`, is from before the
@@ -680,3 +680,48 @@ Look at the radar in a slow battle: it is recorded less often there.
   models are posed again for each question about a piece (`GetSweetSpot()`).
 - `host/build/fb/play.cfg` and `auto2.cfg` still set `TA_NO_STRIPS=1`, which does
   nothing now.
+
+## Version 0.1.0 on the badge, armies by script (2026-12-24)
+
+Release 0.1.0 is tag `v0.1.0`; app repository pull request 352, merged. Its
+binary is built on the PC: the link step needs the original `TotalA.exe`, so
+GitHub Actions cannot build it.
+
+Runs of build 2 with `+ARM* 0` and `+COR* 1` typed by a script, Canal
+Crossing, no sound:
+
+| Units | Pictures/s | Ticks/s | Least free PSRAM |
+|---|---|---|---|
+| 143, no fight | 21 | about 30 (full speed) | 2.6 MB before a save |
+| 280 to 230, a fight | 1 | about 5 | 1.4 MB |
+
+- The fight's profile: more than half of all samples are below
+  `bx_RotatePoint2D` (the emulated 80-bit maths), called by `TransformPieces`
+  through `PoseModel`, mostly for `GetSweetSpot`: where a weapon aims.
+- A save of 143 units took 1,993 KB; the check had said 1,735 KB. Corrected.
+- A separate settings folder (`TA_HOME`) makes loading very slow on the badge:
+  230 to 250 s in place of about 20 s. The index of file names in memory
+  (`ta_path.c`) only works when the settings are in the game's folder, as they
+  are for every player. Time scripts for that, and leave 3 s between lines of
+  typing: the game creates 5 units a second, and keys typed meanwhile are lost.
+
+## Build 3 on the badge (2026-12-24, `log11.txt`, `log12.txt`, build `b5`)
+
+The same script as the big battle with build 2 (`army5.txt`), no sound:
+
+| | build 2 | build 3 |
+|---|---|---|
+| 143 units, no fight | about 21 pictures/s (another run) | 30 to 32, 30 steps/s |
+| the first minute of the fight, 227 to 166 units | 1.1 pictures/s, 5 steps/s | 4 to 7 pictures/s, 17 to 23 steps/s |
+| 150 to 107 units | not reached | 10 to 27 pictures/s, 25 to 30 steps/s |
+| least free PSRAM | 1,409 KB | 2,386 KB |
+| least free internal RAM | 281 KB | 223 KB |
+
+- The model said 33 ms for one step of the fight. The `time:` lines say 32 to 42 ms
+  for the units' part alone, so the model is too kind, by about a half.
+- In the fight about 70% of the time is the units' part. `ta_turn_points` is 10%
+  of all samples, `memcpy` 17%.
+- A whole picture takes 17 to 20 ms on the panel; nearly all of it is the
+  conversion, and the flip takes 0.3 ms.
+- A saved game with 143 units (209,891 bytes) loaded with all its units, at the
+  same tick. It starts paused, as the original does: Fn + P.

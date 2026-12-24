@@ -20,7 +20,12 @@ An early version, first played on a Tanmatsu on 2026-12-23.
 - The picture is 640x480, in the middle of the screen. In that skirmish it
   ran at about 23 to 33 pictures a second.
 - Not there yet: movies, network play.
-- Not tested yet on the badge: music, the campaign, large battles, saved games.
+- A match with 143 units runs at full speed and about 30 pictures a second. In
+  a battle of 280 units it is slow for the first minute: 4 to 7 pictures a
+  second, and the match at 60 to 75% of its speed.
+- Saving and loading work, also with 143 units.
+- Not tested yet on the badge: the campaign. Nobody has checked the music by
+  ear yet.
 - In a skirmish each player can have 100 to 200 units: as many as the map
   leaves memory for. In a very large battle the game can refuse to save, with
   a message, or leave out orders that are queued with Shift. Save earlier.
@@ -73,7 +78,10 @@ A loaded game starts paused: press Pause (Fn + P).
 
 ## Build
 
-There is no binary to download. The build needs the original `TotalA.exe`
+You do not have to build it: the app is in the badge's app repository, and
+the binary is with each [release](https://github.com/annejan/tanmatsu-bytetactics/releases).
+
+The build needs the original `TotalA.exe`
 3.1c, from the Steam edition: it reads the places of some names from it. You
 also need:
 

@@ -84,11 +84,13 @@ const int kLogEvery = 25;
 // A saved game: two bytes a map cell and one more for a copy, a record of each
 // unit with its orders and script, and the features. Measured on the PC: a
 // match with 200 units failed with 1,450 KB on Canal Crossing (283,728 cells)
-// and with 2,200 KB on Brain Coral (409,600 cells).
+// and with 2,200 KB on Brain Coral (409,600 cells). Measured on the badge: a
+// save of 143 units on Canal Crossing took 1,993 KB where this sum, with 448 KB
+// for the rest, said 1,735 KB. The rest is that difference more, and 126 KB.
 const unsigned int kSaveForCell = 3;
 const unsigned int kSaveForUnit = 3u << 10;
 const unsigned int kSaveForOrder = 288;
-const unsigned int kSaveForRest = 448u << 10;
+const unsigned int kSaveForRest = 832u << 10;
 
 // A screen without its background, and a message box: pieces of 101 and 208 KB.
 const unsigned int kHeapForScreen = 448u << 10;
