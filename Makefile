@@ -13,7 +13,7 @@ DEVICE ?= tanmatsu
 # Application metadata
 APP_SLUG ?= com.annejan.totala
 APP_TITLE ?= Total Annihilation
-APP_REVISION ?= 3
+APP_REVISION ?= 4
 APP_DIR ?= /int/apps/$(APP_SLUG)
 
 # Build parameters

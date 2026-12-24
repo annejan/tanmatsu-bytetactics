@@ -900,11 +900,10 @@ save loads, Pause starts it and the units go on. Pictures of both were looked at
 With the ordinary library the game waits in its menu until the time limit, and the
 test says DIFFERS with exit code 124 and no trace.
 
-## Build 5 (2026-12-24), not run on a badge yet
+## Build 5 (2026-12-24)
 
-`application.bin` 2,421,952 bytes of 3,276,800, RELEASE=1 2,248,176 bytes. The
-benchmark ran on the badge. The new code did not: only on the PC, with a stand-in for
-the PPA.
+`application.bin` 2,422,640 bytes of 3,276,800 (with `TA_CHECK`). This part was written
+before the first run on the badge; the results are in "Build 5 on the badge".
 
 ### The benchmark on the badge (`TA_BENCH=1`, `log15-bench.txt`)
 
@@ -962,6 +961,8 @@ In a battle the direct way took 17 to 20 ms a picture.
   an answer the strips and that panel buffer are left alone. One buffer is left, so
   pictures can tear.
 - **Options**: `TA_DIRECT=1` is the old way, `TA_COPY=1` the copy (no PPA either).
+  `TA_CHECK=1` (not in the release build) compares every 8th
+  picture in the panel's memory, read without the cache, with the game's picture.
   `TA_STRIPS` is gone: slower than this in every measurement. The benchmark keeps
   those cases.
 
@@ -986,14 +987,31 @@ one, no PPA, no memory. The release build has the same code; nothing in it needs
 functions, in every order that two cores can run them. The table that is loaded only once
 has no test on the PC.
 
-### To measure on the badge
+### Build 5 on the badge
 
-1. `TA_BENCH=1`: 27 lines now. The second one, "the game's way", is the real code with
-   strips of 32. Compare it with "strips of 64, PPA colours", and look for
-   `WRONG PICTURE`. That would also show a table that is not loaded.
-2. The log must say `pres: the PPA colours the pictures`. Then `pres: panel` ("by the
-   PPA") and `pres: panel parts` in the big battle, against 17 to 20 ms, and once more
-   with `TA_DIRECT=1`.
-3. Colours when the palette changes: menu to match and back, and fades.
-4. The panel while the PPA writes: no flicker, no blue flash, no sound underruns.
-5. `mem` and `alive`: about 182 KB of least free internal RAM, 146 KB with music.
+`log16-bench.txt`, `log17.txt` (battle, no music), `log18-music.txt` (the same with music
+at volume 0), all in `host/build/fb`. All runs ended with code 0.
+
+| | build 4 | build 5 |
+|---|---|---|
+| benchmark, whole picture 800x480, alone / busy | 12.9 / 45.2 ms | 7.9 / 23.4 ms |
+| the menu | about 15 ms a picture | about 9 ms, 58 pictures/s |
+| 140 units, no fight: a large picture on the panel | 17.2 ms | 11.8 ms |
+| the fight: a large picture on the panel | 19 to 21 ms | 12.5 ms |
+| pictures/s with 140 units, no fight | 34 to 36 | 36 to 37 |
+| pictures/s in the fight, about 200 to 240 units | 7 to 8 | 10 to 12 (195 to 215 units) |
+| pictures/s in the fight, 120 to 150 units | 19 to 24 | 23 to 28 |
+| least free internal RAM | 221,679 bytes | 189,227; with music 152,899 |
+
+- The fight is not the same in each run, so the lines about it compare similar numbers of
+  units, not the same moments.
+- 64 columns in place of 32: 7.6 / 20.4 ms. Starting a job costs about 125 us of core 1.
+- The game's core is the limit now: units, then things, map and the hand-over of the
+  picture (5.6 ms a picture: a copy of 4 ms and a comparison of 1.5 to 2.5 ms).
+- Music: 3.2 ms for a piece of 26 ms, on core 1. Six gaps in the run, each at one of
+  the six screenshots, which keep the card busy for 1.7 s. None at other times.
+- `TA_CHECK=1` in the same battle (`log19-check.txt`): 500 pictures compared pixel by
+  pixel in the panel's memory, 492 by the PPA and 8 of few rows, none wrong. A
+  comparison takes about 0.23 s, so the speeds of that run mean nothing. Not seen by
+  it: flicker or tearing on the glass. Nobody has looked at the panel yet.
+- The release file of 0.1.3 is 2,248,176 bytes, SHA-256 `02dead73...`.

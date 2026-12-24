@@ -41,6 +41,8 @@
  * Options, read once in ta_pres_init():
  *   TA_NO_DIALOG=1     host_message() writes the log only
  *   TA_DIRECT=1        no PPA: the direct way
+ *   TA_CHECK=1         compares every 8th picture in the panel's memory with the
+ *                      game's, pixel by pixel ("pres: check"); not in the release
  *   TA_COPY=1          no PPA: the copy, to compare them
  */
 #include "../../btm/interfaces/host.h"
@@ -57,6 +59,7 @@
 #include <string.h>
 
 #include "bsp/display.h"
+#include "sdkconfig.h"
 #include "esp_attr.h"
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
@@ -353,6 +356,56 @@ static int copy_picture(const uint8_t *pixels)
     return 1;
 }
 
+#if !CONFIG_LOG_DEFAULT_LEVEL_NONE
+/* PSRAM is also at this distance, without the cache: what the panel's DMA reads. */
+#ifndef UNCACHED
+#define UNCACHED 0x40000000u
+#endif
+#define CHECK_EVERY 8
+
+static int g_check;             /* TA_CHECK=1 */
+static unsigned g_checked, g_checked_ways[WAYS], g_wrong_pictures;
+
+/* Compares the picture that was just flipped. The picture's lock is still held. */
+static void check_picture(const uint16_t *panel, const uint8_t *pixels, enum way way)
+{
+    static unsigned count;
+    const uint16_t *memory = (const uint16_t *)((uintptr_t)panel + UNCACHED);
+    unsigned wrong = 0;
+    int first_x = 0, first_y = 0, x, y;
+
+    if (!tan_place_direct(&g_place) || count++ % CHECK_EVERY != 0) {
+        return;
+    }
+    for (x = 0; x < g_place.width; x++) {
+        const uint16_t *row = memory + (size_t)(g_place.row + x) * TAN_PANEL_WIDTH + g_place.column;
+
+        for (y = 0; y < g_place.height; y++) {
+            if (row[g_place.height - 1 - y] != g_colours[pixels[(size_t)y * (size_t)g_place.width + (size_t)x]]) {
+                if (wrong++ == 0) {
+                    first_x = x;
+                    first_y = y;
+                }
+            }
+        }
+    }
+    g_checked++;
+    g_checked_ways[way]++;
+    if (wrong != 0) {
+        g_wrong_pictures++;
+        ta_log("pres: check: WRONG PICTURE, %u pixels, the first at %d,%d; way %d", wrong, first_x, first_y, (int)way);
+    }
+    if (g_checked % 100 == 0) {
+        ta_log("pres: check: %u pictures compared (%u by the PPA, %u few rows, %u copied, %u direct), %u wrong", g_checked,
+               g_checked_ways[WAY_PPA], g_checked_ways[WAY_FEW], g_checked_ways[WAY_COPY], g_checked_ways[WAY_DIRECT],
+               g_wrong_pictures);
+    }
+}
+#else
+#define g_check 0
+#define check_picture(panel, pixels, way) ((void)(panel))
+#endif
+
 static void scan_out(void)
 {
     const unsigned char *pixels;
@@ -360,6 +413,7 @@ static void scan_out(void)
     struct part part;
     struct part *todo;
     enum way way;
+    const uint16_t *written;
     int width, height, first, last, i;
     int locked = 1;
     int64_t asked, start, unlocked = 0, waited, pixels_out;
@@ -430,11 +484,16 @@ static void scan_out(void)
         copy_free();
         tan_ppa_colours(colours);
         tan_ppa_draw(g_panel[g_back], pixels, &g_place, todo->x0, todo->y0, todo->x1, todo->y1);
-        ta_frames_screen_unlock();
-        unlocked = esp_timer_get_time();
-        locked = 0;
+        if (!g_check) {
+            ta_frames_screen_unlock();
+            unlocked = esp_timer_get_time();
+            locked = 0;
+        }
         result = tan_ppa_wait(&times);
         if (result != TAN_PPA_DONE) {
+            if (locked) {
+                ta_frames_screen_unlock();
+            }
             ppa_failed(result);
             return;
         }
@@ -468,12 +527,21 @@ static void scan_out(void)
         }
         part_took(PART_CONVERT, at);
     }
+    if (locked && !g_check) {
+        ta_frames_screen_unlock();
+        unlocked = esp_timer_get_time();
+        locked = 0;
+    }
+    *todo = (struct part){ 0, 0, 0, 0 };
+    written = g_panel[g_back];
+    panel_flip(first, last);
+    if (g_check) {
+        check_picture(written, pixels, way);
+    }
     if (locked) {
         ta_frames_screen_unlock();
         unlocked = esp_timer_get_time();
     }
-    *todo = (struct part){ 0, 0, 0, 0 };
-    panel_flip(first, last);
     ta_frames_count_present();
     stats(way, pixels_out, waited, start - asked, unlocked - start, esp_timer_get_time() - start);
 }
@@ -753,6 +821,9 @@ void ta_pres_init(void)
     g_no_dialog = option("TA_NO_DIALOG");
     g_always_direct = option("TA_DIRECT");
     g_always_copy = option("TA_COPY");
+#if !CONFIG_LOG_DEFAULT_LEVEL_NONE
+    g_check = option("TA_CHECK");
+#endif
     ta_frames_set_desktop(TAN_PANEL_HEIGHT, TAN_PANEL_WIDTH);
     if (panel_open()) {
         if (xTaskCreatePinnedToCore(scan_main, "ta-scan", SCAN_STACK, NULL, SCAN_PRIORITY, &scan, SCAN_CORE) == pdPASS) {

@@ -736,6 +736,25 @@ int main(void)
     check(g_ppa_part_rows > 20, "a change of some rows does not cost the whole height");
     check(g_ppa_loads > 10 && g_ppa_loads < g_way_seen[WAY_PPA], "the table is loaded only when the colours changed");
     check(g_copy == NULL, "no memory for a copy, also not while the size of the picture changes");
+    g_check = 1;
+    run("TA_CHECK=1", 800);
+    check(g_checked_ways[WAY_PPA] > 10 && g_checked_ways[WAY_FEW] > 0 && g_wrong_pictures == 0,
+          "the check looks at the pictures and finds nothing");
+    {
+        static uint8_t black[800 * 480];
+        unsigned before;
+
+        tan_place_for(&g_place, 800, 480);
+        memset(g_colours, 0, sizeof(g_colours));
+        memset(g_panel[0], 0, 800 * 480 * 2);
+        g_panel[0][799 * 480 + 5] = 1;
+        for (before = g_wrong_pictures; g_wrong_pictures == before && g_checked < 100000; g_checked++) {
+            check_picture(g_panel[0], black, WAY_PPA);
+        }
+        check(g_wrong_pictures == before + 1, "the check finds one wrong pixel");
+        memset(&g_place, 0, sizeof(g_place));
+    }
+    g_check = 0;
     g_always_direct = 1;
     run("TA_DIRECT=1", 1500);
     check(g_way_seen[WAY_DIRECT] > 100 && g_way_seen[WAY_FEW] > 10 && g_way_seen[WAY_COPY] == 0 && g_ppa_calls == 0,
@@ -790,6 +809,7 @@ int main(void)
     g_ppa_refuse_at = 0;
     printf("-- the benchmark\n");
     g_bench = 1;
+    g_bench_wrong = 0;
     memset(g_seen_by_cpu, 0, sizeof(g_seen_by_cpu));
     memset(g_seen_by_panel, 0, sizeof(g_seen_by_panel));
     g_job_count = 0;
