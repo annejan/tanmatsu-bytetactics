@@ -19,3 +19,12 @@ entries:
         * (totala_extram_bss)
     else:
         * (default)
+
+# The drawing loops run through the whole picture, 5 KB of code. The game's
+# own hot code (52 KB) comes here by itself: tools/host/gen_build.py names the
+# sections of the functions in tools/host/internal_code.txt .iram1.*.
+[mapping:totala_render]
+archive: libtotala.a
+entries:
+    ta_blit_rect (noflash_text)
+    ta_blit_runs (noflash_text)

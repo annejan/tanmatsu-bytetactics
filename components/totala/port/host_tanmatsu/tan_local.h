@@ -147,6 +147,41 @@ static inline __attribute__((always_inline)) void tan_strip_inline(uint16_t *str
     }
 }
 
+/*
+ * Turns 8-bit pixels without colouring them: four columns of the picture from
+ * column x to four rows of `out`, TAN_PANEL_WIDTH bytes each, from the bottom
+ * of the picture to its top. For tan_bench.c: the PPA can colour an 8-bit
+ * picture but not turn it.
+ */
+static inline __attribute__((always_inline)) void tan_turn_four_inline(uint8_t *out, const uint8_t *picture, int stride,
+                                                                       int x)
+{
+    typedef uint32_t __attribute__((may_alias)) word;
+    word *d0 = (word *)(void *)out;
+    word *d1 = d0 + TAN_PANEL_WIDTH / 4;
+    word *d2 = d1 + TAN_PANEL_WIDTH / 4;
+    word *d3 = d2 + TAN_PANEL_WIDTH / 4;
+    const uint8_t *s = picture + (size_t)(TAN_PANEL_WIDTH - 1) * (size_t)stride + x;
+    int left;
+
+    for (left = TAN_PANEL_WIDTH; left > 0; left -= 4) {
+        uint32_t a = *(const word *)(const void *)s;
+        uint32_t b = *(const word *)(const void *)(s - stride);
+        uint32_t c = *(const word *)(const void *)(s - 2 * stride);
+        uint32_t d = *(const word *)(const void *)(s - 3 * stride);
+        uint32_t ab02 = (a & 0x00ff00ff) | (b & 0x00ff00ff) << 8;
+        uint32_t ab13 = (a >> 8 & 0x00ff00ff) | (b & 0xff00ff00);
+        uint32_t cd02 = (c & 0x00ff00ff) | (d & 0x00ff00ff) << 8;
+        uint32_t cd13 = (c >> 8 & 0x00ff00ff) | (d & 0xff00ff00);
+
+        *d0++ = (ab02 & 0xffff) | cd02 << 16;
+        *d1++ = (ab13 & 0xffff) | cd13 << 16;
+        *d2++ = ab02 >> 16 | (cd02 & 0xffff0000);
+        *d3++ = ab13 >> 16 | (cd13 & 0xffff0000);
+        s -= 4 * stride;
+    }
+}
+
 /* 1 when tan_strip_inline() can take the picture. The first row is even: the strip then starts on a cache line. */
 static inline int tan_place_strips(const struct tan_place *p)
 {
@@ -180,6 +215,13 @@ static inline uint16_t tan_rgb565(uint32_t c)
 {
     return (uint16_t)((c >> 8 & 0xf800) | (c >> 5 & 0x07e0) | (c >> 3 & 0x001f));
 }
+
+/* ---- tan_video.c, for tan_bench.c ---------------------------------------- */
+
+/* The two converters above, in internal RAM: the ones that the scan-out uses. */
+void tan_convert(uint16_t *panel, const uint8_t *picture, const struct tan_place *p, const uint16_t *colours, int x0,
+                 int y0, int x1, int y1);
+void tan_strip_fill(uint16_t *strip, const uint8_t *picture, int stride, const uint16_t *colours, int x);
 
 /* ---- tan_float.c --------------------------------------------------------- */
 

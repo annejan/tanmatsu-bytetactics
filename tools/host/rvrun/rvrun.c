@@ -11,8 +11,19 @@
  * It checks the library: the code, the repaired names, the tables, the calls
  * across the border. It does not check the badge's native side, its memory or
  * its speed. Every 5 seconds and at the end it prints instructions and stack
- * per thread. TA_RV_PROFILE names a file for a profile: address and thousands
- * of instructions (profile.py adds the function names).
+ * per thread. TA_RV_PROFILE names a file for a profile: address, thousands of
+ * instructions, cycles waited, calls, and the cycles waited for the code itself
+ * (profile.py adds the function names).
+ *
+ * TA_RV_CACHE=1 adds a model of the badge's caches and estimates the cycles
+ * the processor waits: most of what a big match costs is cache misses and not
+ * instructions. TA_RV_IRAM names a file with the symbols of the functions that
+ * the badge has in internal RAM. TA_RV_FROM_MS: start counting that long after
+ * the start, for example when the battle has begun. The model knows
+ * memcpy, memset and the like, and takes a new picture as a flush; it knows
+ * nothing else of the native side, of the other core or of the prefetcher.
+ * TA_RV_CALLS names one function: the profile's last number then counts the
+ * calls to it, by the address of the caller.
  */
 #include <elf.h>
 #include <fcntl.h>
@@ -23,6 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "rvrun.h"
@@ -52,6 +64,12 @@ static uint32_t text_lo, text_hi, init_table;
 static uint32_t game_entry, global_pointer;
 static insn *cache;
 static uint32_t *samples;     /* one per 1024 instructions, by address */
+static uint32_t *stalls;      /* cycles waited, by address (TA_RV_CACHE) */
+static uint32_t *fetches;     /* the part of stalls that is for the code itself */
+static uint32_t *entered;     /* calls, by address */
+static uint8_t *internal;     /* 1: the badge has this instruction in internal RAM */
+static int model, counting = 1;
+static uint32_t watched;      /* TA_RV_CALLS */
 static cpu *cpus;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread cpu *me;
@@ -66,6 +84,64 @@ static void die(cpu *c, const char *why)
             fprintf(stderr, " %08x", *p);
     fprintf(stderr, "\n");
     abort();
+}
+
+/* ---- the caches of the ESP32-P4 ---- */
+
+/* L1: 16 KB of code (4 ways) and 64 KB of data (2 ways), lines of 64 bytes.
+ * L2: 256 KB (8 ways), lines of 128 bytes. PSRAM_MISS is measured: build 2
+ * walked 3,200 unused unit slots a tick in 2.2 ms. FLASH_MISS is arithmetic:
+ * 128 bytes at 80 MHz on four lines. */
+enum { L2_HIT = 12, PSRAM_MISS = 230, FLASH_MISS = 1200 };
+typedef struct { uint32_t sets, ways, shift, *tag; } level;
+static uint32_t tags_code[64 * 4], tags_data[512 * 2], tags_l2[256 * 8];
+static level l1_code = { 64, 4, 6, tags_code }, l1_data = { 512, 2, 6, tags_data }, l2 = { 256, 8, 7, tags_l2 };
+
+/* 1 if the line was there; it is the newest of its set after this. */
+static int touch(level *l, uint32_t address)
+{
+    uint32_t line = address >> l->shift, *t = l->tag + (line & (l->sets - 1)) * l->ways, i;
+
+    for (i = 0; i < l->ways - 1 && t[i] != line; i++)
+        ;
+    int hit = t[i] == line;
+    for (; i > 0; i--)
+        t[i] = t[i - 1];
+    t[0] = line;
+    return hit;
+}
+
+static uint32_t load_end;     /* the end of the constants, which are in flash */
+
+static uint32_t wait_for(level *first, uint32_t address)
+{
+    if (touch(first, address))
+        return 0;
+    if (touch(&l2, address))
+        return L2_HIT;
+    return address >= 0x60000000 && address < load_end ? FLASH_MISS : PSRAM_MISS;
+}
+
+static uint32_t touch_range(uint32_t address, uint32_t size)
+{
+    uint32_t cycles = 0;
+
+    for (uint32_t a = address & ~63u; size != 0 && a < address + size; a += 64)
+        cycles += wait_for(&l1_data, a);
+    return cycles;
+}
+
+static uint32_t native_wait(const char *name, const uint32_t *x)
+{
+    if (strcmp(name, "memcpy") == 0 || strcmp(name, "memmove") == 0 || strcmp(name, "memcmp") == 0)
+        return touch_range(x[11], x[12]) + touch_range(x[10], x[12]);
+    if (strcmp(name, "memset") == 0)
+        return touch_range(x[10], x[12]);
+    if (strcmp(name, "host_frame_unlock") == 0) {
+        memset(tags_data, 0, sizeof tags_data);
+        memset(tags_l2, 0, sizeof tags_l2);
+    }
+    return 0;
 }
 
 static int32_t bits(uint32_t v, int hi, int lo) { return (v >> lo) & ((1u << (hi - lo + 1)) - 1); }
@@ -229,7 +305,7 @@ static void run(cpu *c)
 {
     uint32_t *x = c->x, pc = c->pc;
     uint64_t count = 0, loads = 0, stores = 0;
-    uint32_t tick = (uint32_t)c->count;
+    uint32_t tick = (uint32_t)c->count, fetched = 0;
 
 #define A x[i->rs1]
 #define B x[i->rs2]
@@ -238,6 +314,8 @@ static void run(cpu *c)
 #define SET(v) do { uint32_t v_ = (uint32_t)(v); if (i->rd) x[i->rd] = v_; } while (0)
 #define FSET(v) c->f[i->rd].f = quiet(v)
 #define AT(type) (*(type __attribute__((aligned(1))) *)(A + i->imm))
+#define CALLED(from) do { if (watched == 0) entered[(pc - text_lo) >> 1]++; \
+                          else if (pc == watched) entered[((from) - text_lo) >> 1]++; } while (0)
 #define JUMP(cond) if (cond) { pc += i->imm; continue; } break
     typedef uint32_t u32a __attribute__((aligned(1)));
     typedef uint16_t u16a __attribute__((aligned(1)));
@@ -251,13 +329,38 @@ static void run(cpu *c)
             *i = (w & 3) == 3 ? decode32(w) : decode16(w & 0xffff);
         }
         count++;
-        if ((++tick & 1023) == 0)
+        if ((++tick & 1023) == 0 && counting)
             samples[(pc - text_lo) >> 1]++;
+        if (model && counting) {
+            uint32_t at = (pc - text_lo) >> 1, cycles = 0;
+            if (pc >> 6 != fetched) {
+                fetched = pc >> 6;
+                if (!internal[at])
+                    cycles = wait_for(&l1_code, pc);
+                fetches[at] += cycles;
+            }
+            if ((i->op >= LB && i->op <= SW) || i->op == FLW || i->op == FSW)
+                cycles += wait_for(&l1_data, A + i->imm);
+            else if (i->op == DIV || i->op == DIVU || i->op == REM || i->op == REMU || i->op == FDIV || i->op == FSQRT)
+                cycles += 10;
+            stalls[at] += cycles;
+        }
         switch (i->op) {
         case LUI: SET(i->imm); break;
         case AUIPC: SET(pc + i->imm); break;
-        case JAL: SET(pc + i->size); pc += i->imm; continue;
-        case JALR: { uint32_t to = (A + i->imm) & ~1u; SET(pc + i->size); pc = to; continue; }
+        case JAL:
+            SET(pc + i->size);
+            pc += i->imm;
+            if (i->rd == 1 && counting) CALLED(pc - i->imm);
+            continue;
+        case JALR: {
+            uint32_t to = (A + i->imm) & ~1u;
+            SET(pc + i->size);
+            uint32_t from = pc;
+            pc = to;
+            if (i->rd == 1 && counting && pc >= text_lo && pc < text_hi) CALLED(from);
+            continue;
+        }
         case BEQ: JUMP(A == B);
         case BNE: JUMP(A != B);
         case BLT: JUMP((int32_t)A < (int32_t)B);
@@ -311,6 +414,8 @@ static void run(cpu *c)
             c->calls++;
             c->count += count, c->loads += loads, c->stores += stores;
             count = loads = stores = 0;
+            if (model && counting)
+                stalls[(pc - text_lo) >> 1] += native_wait(natives[x[5]].name, x);
             native_call(c);
             break;
         /* libgcc reads the rounding mode, always 0, and sets sticky flags. */
@@ -546,8 +651,11 @@ static void load(const char *path)
         }
         memcpy((void *)p[i].p_vaddr, file + p[i].p_offset, p[i].p_filesz);
         /* Constants are in flash on the badge: a write to them must fail here. */
-        if (!(p[i].p_flags & PF_W))
+        if (!(p[i].p_flags & PF_W)) {
             mprotect((void *)lo, hi - lo, PROT_READ);
+            if (hi > load_end)
+                load_end = hi;
+        }
         if (p[i].p_flags & PF_X) {
             text_lo = p[i].p_vaddr;
             text_hi = text_lo + p[i].p_filesz;
@@ -555,6 +663,19 @@ static void load(const char *path)
     }
     cache = calloc((text_hi - text_lo) / 2 + 1, sizeof *cache);
     samples = calloc((text_hi - text_lo) / 2 + 1, sizeof *samples);
+    stalls = calloc((text_hi - text_lo) / 2 + 1, sizeof *stalls);
+    fetches = calloc((text_hi - text_lo) / 2 + 1, sizeof *fetches);
+    entered = calloc((text_hi - text_lo) / 2 + 1, sizeof *entered);
+    internal = calloc((text_hi - text_lo) / 2 + 1, 1);
+    model = getenv("TA_RV_CACHE") != NULL;
+    static char listed[65536];
+    const char *list = getenv("TA_RV_IRAM");
+    FILE *names_file = list != NULL ? fopen(list, "r") : NULL;
+    if (names_file != NULL) {
+        listed[0] = '\n';
+        fread(listed + 1, 1, sizeof listed - 2, names_file);
+        fclose(names_file);
+    }
     Elf32_Shdr *s = (Elf32_Shdr *)(file + h->e_shoff);
     for (int i = 0; i < h->e_shnum; i++) {
         if (s[i].sh_type != SHT_SYMTAB)
@@ -562,6 +683,12 @@ static void load(const char *path)
         Elf32_Sym *sym = (Elf32_Sym *)(file + s[i].sh_offset);
         const char *names = file + s[s[i].sh_link].sh_offset;
         for (unsigned k = 0; k < s[i].sh_size / sizeof *sym; k++) {
+            char wanted[512];
+            snprintf(wanted, sizeof wanted, "\n%s\n", names + sym[k].st_name);
+            if (names_file != NULL && ELF32_ST_TYPE(sym[k].st_info) == STT_FUNC && strstr(listed, wanted) != NULL)
+                memset(internal + (sym[k].st_value - text_lo) / 2, 1, sym[k].st_size / 2);
+            if (getenv("TA_RV_CALLS") != NULL && strcmp(names + sym[k].st_name, getenv("TA_RV_CALLS")) == 0)
+                watched = sym[k].st_value;
             if (strcmp(names + sym[k].st_name, "ta_game_init_table") == 0)
                 init_table = sym[k].st_value;
             if (strcmp(names + sym[k].st_name, "ta_game_entry") == 0)
@@ -591,6 +718,16 @@ static void *report_often(void *arg)
     return NULL;
 }
 
+static void *start_counting(void *arg)
+{
+    int ms = *(int *)arg;
+    struct timespec t = { ms / 1000, ms % 1000 * 1000000 };
+
+    nanosleep(&t, NULL);
+    counting = 1;
+    return NULL;
+}
+
 /* The PC's main() finds an empty table, and then calls this. */
 void (*const ta_game_init_table[])(void) = { NULL };
 
@@ -603,7 +740,13 @@ int ta_game_entry(char *command_line)
         fprintf(stderr, "rvrun: the image has no ta_game_entry or ta_game_init_table\n");
         exit(1);
     }
+    static int from;
+    from = getenv("TA_RV_FROM_MS") != NULL ? atoi(getenv("TA_RV_FROM_MS")) : 0;
     pthread_t reporter;
+    if (from > 0) {
+        counting = 0;
+        pthread_create(&reporter, NULL, start_counting, &from);
+    }
     pthread_create(&reporter, NULL, report_often, NULL);
     for (uint32_t *f = (uint32_t *)init_table; *f != 0; f++)
         call(*f, 0, 0);
@@ -619,8 +762,8 @@ void __wrap__exit(int code)
     report();
     if (f != NULL) {
         for (uint32_t i = 0; i < (text_hi - text_lo) / 2; i++)
-            if (samples[i] != 0)
-                fprintf(f, "%08x %u\n", text_lo + 2 * i, samples[i]);
+            if (samples[i] != 0 || stalls[i] != 0 || entered[i] != 0)
+                fprintf(f, "%08x %u %u %u %u\n", text_lo + 2 * i, samples[i], stalls[i], entered[i], fetches[i]);
         fclose(f);
     }
     __real__exit(code);

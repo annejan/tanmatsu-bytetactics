@@ -4,7 +4,7 @@
 # Play the scripted matches in tools/host/sim with the PC build and compare
 # the simulation, tick by tick, with the recorded results.
 #
-#   tools/host/sim_test.sh [record]     TA_BIN: another build of the program
+#   tools/host/sim_test.sh [record]     TA_BIN: another build of the program. LIMIT_S: seconds for a match (300)
 #
 # The game's test mode writes a hash of the state after each phase of each
 # tick (trace.txt), and the sounds, events and interface calls it asked for.
@@ -18,7 +18,7 @@ one() {
     local name; name="$(basename "$1" .scn)"
     mkdir -p "$out/$name"; cp "$1" "$out/$name/s.scn"
     (cd "$out/$name" && TA_HOME="$PWD" TA_NO_DIALOG=1 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-        timeout -k 5 300 "$bin" -testmode s.scn > run.log 2>&1
+        timeout -k 5 "${LIMIT_S:-300}" "$bin" -testmode s.scn > run.log 2>&1
      code=$?
      for f in trace.txt sound.txt events.txt ui.txt; do echo "$name $f $(sha256sum < $f | cut -c1-32) lines $(wc -l < $f)"; done
      echo "$name exit $code")

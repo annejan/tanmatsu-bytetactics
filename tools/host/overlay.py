@@ -34,6 +34,11 @@ MAP_PARTS = "the map file without its tile pictures (port/rt/game/ta_map_load.cp
 FEATURE_FILES = "feature definitions stay on the card (port/rt/game/ta_feature_tdf.cpp)"
 MATCH = "the start of a match (port/rt/game/ta_match_start.cpp)"
 LOW_MEMORY = "sizes for the badge's memory"
+FRAMES = "pictures change hands by pointer (port/host_sdl/ta_frames.c)"
+WALK = "only the units that exist are looked at (port/rt/ta_walk.h)"
+INLINE = "the block's start without a call"
+NO_HARNESS = "no replay harness, no modules (TA_NO_HARNESS)"
+SPEED = "the same result with fewer steps"
 ROOM = "no unit and no wreck when memory runs low (port/rt/game/ta_room.cpp)"
 UNIT_MODEL = "LoadNative((unsigned)((void **)g_game->types.get())[{}->unitDefIndex])"
 USE_MODEL = "ta_model_use(((void **)g_game->types.get())[{}->unitDefIndex])"
@@ -47,6 +52,10 @@ DECLARE_MAPS = ("void* __cdecl ta_map_load(const char*);\nvoid* __cdecl ta_map_t
                 "int __cdecl ta_skirmish_fits(const char*);\n")
 DECLARE_MATCH = ("int __cdecl ta_mission_fits(void);\nvoid __cdecl ta_match_too_large(void);\n"
                  "int __cdecl ta_match_may_start(void);\nvoid __cdecl ta_match_say_refused(void);\n")
+DECLARE_FRAMES = ("struct host_frame;\nextern \"C\" {\nint __cdecl ta_frame_next(struct host_frame*);\n"
+                  "void __cdecl ta_frame_show(void);\n"
+                  "void __cdecl ta_frame_front_put(const unsigned char*, int, int, int, int, int);\n"
+                  "void __cdecl ta_frame_front_wait(void);\nint __cdecl ta_frame_front_free(void);\n}\n")
 DECLARE_FEATURES = ("class TdfFile;\nvoid __cdecl ta_feature_file(const char*);\n"
                     "TdfFile* __cdecl ta_feature_find(const char*);\nvoid __cdecl ta_feature_files_free(void);\n")
 
@@ -154,6 +163,345 @@ EDITS = (
      "        if (!ta_mission_fits()) {\n            ta_match_too_large();\n            ClearSelectedGadget(menu);\n"
      "            return;\n        }\n        SetCursorMode(0x14);\n"),
     # --- The start of a match (end) ---
+    # --- The hand-over of pictures (begin) ---
+    # FlipScreen() writes the whole frame, so any frame will do. The cursor
+    # thread waits for the scan-out before it takes the game's lock.
+    ("src/graphics/surface.cpp", FRAMES, "int lr = host_frame_lock(HOST_FRAME_FRONT, &frame);",
+     "int lr = ta_frame_next(&frame);"),
+    ("src/graphics/surface.cpp", FRAMES,
+     "            host_frame_unlock(HOST_FRAME_FRONT);\n        } else if (lr == HOST_FRAME_LOST) {",
+     "            ta_frame_show();\n        } else if (lr == HOST_FRAME_LOST) {"),
+    ("src/gui/mouse.cpp", FRAMES,
+     "    BlitSurface(&info, app->saveMouse1, app->x, app->y);\n    BlitSurface(&info, app->saveMouse3, x, y);\n",
+     "    if (app->windowed == 0) {\n"
+     "        Surface* old = app->saveMouse1;\n        Surface* now = app->saveMouse3;\n"
+     "        ta_frame_front_put(old->pixels, old->pitch, old->width, old->height, app->x, app->y);\n"
+     "        ta_frame_front_put(now->pixels, now->pitch, now->width, now->height, x, y);\n"
+     "    } else {\n"
+     "        BlitSurface(&info, app->saveMouse1, app->x, app->y);\n        BlitSurface(&info, app->saveMouse3, x, y);\n"
+     "    }\n"),
+    ("src/gui/mouse.cpp", FRAMES,
+     "        LONG held = LockMouse();\n        if (o->cursorSprite != 0 && !HarnessTestMode())\n",
+     "        ta_frame_front_wait();\n        LONG held = LockMouse();\n"
+     "        if (o->cursorSprite != 0 && !HarnessTestMode() && ta_frame_front_free())\n"),
+    # --- The hand-over of pictures (end) ---
+    # --- Game time (begin) ---
+    # All of these give the same results bit for bit (tools/host/sim_test.sh).
+    # A slot's use begins and ends in units.cpp only.
+    ("src/units/units.cpp", WALK, "    g_game->units = (Unit*)pool;\n",
+     "    g_game->units = (Unit*)pool;\n    memset(ta_units_used, 0, sizeof ta_units_used);\n"),
+    ("src/units/units.cpp", WALK, "    unit->unitDefIndex = (short)unitType;\n",
+     "    unit->unitDefIndex = (short)unitType;\n    TA_UNIT_MARK(unit, (short)unitType != 0);\n"),
+    ("src/units/units.cpp", WALK, "    unit->unitDefIndex = unitType;\n",
+     "    unit->unitDefIndex = unitType;\n    TA_UNIT_MARK(unit, unitType != 0);\n"),
+    ("src/units/units.cpp", WALK, "    unit->unitDefIndex = 0;\n    unit->flags &= ~0x10000000;\n",
+     "    unit->unitDefIndex = 0;\n    TA_UNIT_MARK(unit, 0);\n    unit->flags &= ~0x10000000;\n"),
+    ("src/map/radar_capture.cpp", WALK,
+     "    for (Unit* u = g_game->units; u != nullptr && u <= g_game->unitsEnd; u = (Unit*)((char*)u + 0x118)) {\n"
+     "        if (u->unitDefIndex != 0 && RadarUnitShown(u, enabled))\n            unitCount++;\n",
+     "    Unit* const last = g_game->unitsEnd;\n"
+     "    for (Unit* u = TA_UNIT_FROM(g_game->units.get(), last); u != nullptr && u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n"
+     "        if (u->unitDefIndex != 0 && RadarUnitShown(u, enabled))\n            unitCount++;\n"),
+    ("src/map/radar_capture.cpp", WALK,
+     "    for (Unit* u = g_game->units; u != nullptr && u <= g_game->unitsEnd; u = (Unit*)((char*)u + 0x118)) {\n"
+     "        if (u->unitDefIndex != 0 && RadarUnitShown(u, enabled))\n            CaptureUnit(",
+     "    for (Unit* u = TA_UNIT_FROM(g_game->units.get(), last); u != nullptr && u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n"
+     "        if (u->unitDefIndex != 0 && RadarUnitShown(u, enabled))\n            CaptureUnit("),
+    ("src/ingame/selection.cpp", WALK,
+     "    for (Unit* u = g_game->units; u <= g_game->unitsEnd; u++) {\n        if (u->unitDefIndex != 0) {\n"
+     "            UnitDef* def = u->def;\n            int ux",
+     "    Unit* const lastUnit = g_game->unitsEnd;\n"
+     "    for (Unit* u = TA_UNIT_FROM(g_game->units.get(), lastUnit); u <= lastUnit; u = TA_UNIT_FROM(u + 1, lastUnit)) {\n"
+     "        if (u->unitDefIndex != 0) {\n            UnitDef* def = u->def;\n            int ux"),
+    ("src/ingame/selection.cpp", WALK,
+     "    vec.clear();\n\n    Player* player = &g_game->players[g_game->localPlayer];\n"
+     "    for (Unit* u = player->unitsBegin; u <= player->unitsEnd; u++) {\n        if (u->selected)\n            vec.push_back(u);\n",
+     "    vec.clear();\n\n    Player* player = &g_game->players[g_game->localPlayer];\n"
+     "    Unit* const lastUnit = player->unitsEnd;\n"
+     "    for (Unit* u = TA_UNIT_FROM(player->unitsBegin.get(), lastUnit); u <= lastUnit; u = TA_UNIT_FROM(u + 1, lastUnit)) {\n"
+     "        if (u->selected)\n            vec.push_back(u);\n"),
+    ("src/ingame/info_panel.cpp", WALK, "    for (a = first; a <= last; a++) {\n",
+     "    for (a = TA_UNIT_FROM(first, last); a <= last; a = TA_UNIT_FROM(a + 1, last)) {\n"),
+    ("src/ingame/info_panel.cpp", WALK,
+     "    for (u = pl->unitsBegin; u <= pl->unitsEnd; u++) {\n        if ((u->flags & 0x10000000) && !(u->flags & 0x4000)",
+     "    Unit* const lastOwn = pl->unitsEnd;\n"
+     "    for (u = TA_UNIT_FROM(pl->unitsBegin.get(), lastOwn); u <= lastOwn; u = TA_UNIT_FROM(u + 1, lastOwn)) {\n"
+     "        if ((u->flags & 0x10000000) && !(u->flags & 0x4000)"),
+    ("src/ingame/info_panel.cpp", WALK, "    for (u = first; u <= last; u++) {\n        unsigned char ff;\n",
+     "    for (u = TA_UNIT_FROM(first, last); u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n        unsigned char ff;\n"),
+    ("src/ingame/info_panel.cpp", WALK,
+     "    for (u = first; u <= last; u++) {\n        if ((u->flags & 0x10000000) && u->player->active != 0) {\n",
+     "    for (u = TA_UNIT_FROM(first, last); u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n"
+     "        if ((u->flags & 0x10000000) && u->player->active != 0) {\n"),
+    ("src/ingame/info_panel.cpp", WALK, "    for (u = first; u <= last; u++) {\n        unsigned int f = u->flags;\n",
+     "    for (u = TA_UNIT_FROM(first, last); u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n        unsigned int f = u->flags;\n"),
+    ("src/map/pass_map.cpp", WALK,
+     "        for (UnitPassMapRecordView* r = &((UnitPassMapRecordView *)g_game->units.get())[1]; "
+     "r <= (UnitPassMapRecordView *)g_game->unitsEnd.get(); r++) {\n",
+     "        UnitPassMapRecordView* const last = (UnitPassMapRecordView *)g_game->unitsEnd.get();\n"
+     "        for (UnitPassMapRecordView* r = TA_UNIT_FROM((UnitPassMapRecordView *)g_game->units.get() + 1, last); "
+     "r <= last; r = TA_UNIT_FROM(r + 1, last)) {\n"),
+    ("src/units/factory_index.cpp", WALK,
+     "    for (Unit* u = g_game->units + 1; u != nullptr && u <= g_game->unitsEnd; ++u) {\n",
+     "    Unit* const last = g_game->unitsEnd;\n"
+     "    for (Unit* u = TA_UNIT_FROM(g_game->units + 1, last); u != nullptr && u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n"),
+    ("src/map/line_of_sight_index.cpp", WALK,
+     "    for (Unit* u = g_game->units + 1; u != nullptr && u <= g_game->unitsEnd; ++u) {\n",
+     "    Unit* const last = g_game->unitsEnd;\n"
+     "    for (Unit* u = TA_UNIT_FROM(g_game->units + 1, last); u != nullptr && u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n"),
+    ("src/ai/player_ai.cpp", WALK, "    for(Unit* u=g_game->units+1;u<=g_game->unitsEnd;++u) {\n",
+     "    Unit* const last=g_game->unitsEnd;\n"
+     "    for(Unit* u=TA_UNIT_FROM(g_game->units+1,last);u<=last;u=TA_UNIT_FROM(u+1,last)) {\n"),
+    ("src/ai/ai_player.cpp", WALK, "            Unit* last=p->unitsEnd;\n            for(;u<=last;++u) {\n",
+     "            Unit* last=p->unitsEnd;\n            for(u=TA_UNIT_FROM(u,last);u<=last;u=TA_UNIT_FROM(u+1,last)) {\n"),
+    ("src/seams/economy_world.cpp", WALK, "    return Ref<Unit>(UnitOf(unit) + 1).offset;\n",
+     "    return Ref<Unit>(TA_UNIT_FROM(UnitOf(unit) + 1, g_game->unitsEnd.get())).offset;\n"),
+    ("src/game/scheduler.cpp", WALK, "            Unit* u = p->unitsBegin;\n",
+     "            Unit* u = TA_UNIT_FROM(p->unitsBegin.get(), last);\n"),
+    ("src/game/scheduler.cpp", WALK, "                    u = (Unit*)((char*)u + 0x118);\n",
+     "                    u = TA_UNIT_FROM(u + 1, last);\n"),
+    ("src/game/scheduler.cpp", WALK,
+     "                for (Unit* u = first; u <= owner->unitsEnd; u++) {\n",
+     "                Unit* const last = owner->unitsEnd;\n"
+     "                for (Unit* u = TA_UNIT_FROM(first, last); u <= last; u = TA_UNIT_FROM(u + 1, last)) {\n"),
+    ("src/map/features.cpp", WALK, "    def->animating = entry->current->GetFieldInt(\"animating\", 0);\n",
+     "    def->animating = entry->current->GetFieldInt(\"animating\", 0);\n"
+     "    ta_feature_moves_put(g_game->featureCount, def->animating);\n"),
+    ("src/game/scheduler.cpp", WALK, "        g_seams.features->AnimateFeatureType(k);\n",
+     "        if (ta_feature_moves(k))\n            g_seams.features->AnimateFeatureType(k);\n"),
+    # The radar is drawn anew each tick, and only the last one before a picture
+    # is seen. The fog under the units is that of the tick before.
+    ("src/ingame/game_dialogs.cpp", WALK, "    while (n--) {\n        g_game->ticks++;\n",
+     "    while (n--) {\n        ta_steps_left = n;\n        g_game->ticks++;\n"),
+    ("src/game/scheduler.cpp", WALK, "            g_seams.los_radar->RecordRadarUnits();\n",
+     "            if (ta_steps_left == 0)\n                g_seams.los_radar->RecordRadarUnits();\n"),
+    ("src/game/scheduler.cpp", WALK, "            g_seams.los_radar->RecordRadarMapped();\n",
+     "            if (ta_steps_left <= 1)\n                g_seams.los_radar->RecordRadarMapped();\n"),
+    # An event went past all 187 routes.
+    ("src/game/scheduler.cpp", SPEED, "static int s_publishDepth = 0;\n",
+     "static int s_publishDepth = 0;\n\n"
+     "// The routes of an event by a hash of its sender and kind, each list in the order of the table.\n"
+     "static unsigned char s_routeFirst[64];\nstatic unsigned char s_routeNext[255];\n\n"
+     "static inline unsigned int RouteHash(int outbox, int kind)\n{\n    return (unsigned int)(outbox * 11 + kind) % 64;\n}\n\n"
+     "static void RouteLists(const SchedRoute* routes, int count)\n{\n"
+     "    if (count > 254)\n        FatalError((char*)\"too many routes\");\n"
+     "    memset(s_routeFirst, 255, sizeof(s_routeFirst));\n"
+     "    for (int i = count - 1; i >= 0; i--) {\n"
+     "        unsigned char* first = &s_routeFirst[RouteHash(routes[i].outbox, routes[i].kind)];\n"
+     "        s_routeNext[i] = *first;\n        *first = (unsigned char)i;\n    }\n}\n"),
+    ("src/game/scheduler.cpp", SPEED, "    for (int i = 0; i < count; i++) {\n        const SchedRoute* route = &routes[i];\n",
+     "    static int listed;\n    if (!listed) {\n        RouteLists(routes, count);\n        listed = 1;\n    }\n"
+     "    for (unsigned int i = s_routeFirst[RouteHash(outbox, kind)]; i != 255; i = s_routeNext[i]) {\n"
+     "        const SchedRoute* route = &routes[i];\n"),
+    # Two divisions for each pixel of the radar.
+    ("src/ingame/radar.cpp", SPEED,
+     "        int mapY = i * halfHeight;\n        int mapX = 0;\n        int j = 0;\n        while (j < g_game->width_142eb) {\n"
+     "            int index = (mapY / g_game->screen_h) * halfWidth + mapX / g_game->width_142eb;\n",
+     "        int width = g_game->width_142eb;\n        int index = (i * halfHeight / g_game->screen_h) * halfWidth;\n"
+     "        int step = width > 0 ? halfWidth / width : 0;\n        int part = width > 0 ? halfWidth % width : 0;\n"
+     "        int rest = 0;\n        int j = 0;\n        while (j < width) {\n"),
+    ("src/ingame/radar.cpp", SPEED, "            mapX += halfWidth;\n",
+     "            index += step;\n            rest += part;\n            if (rest >= width) {\n"
+     "                rest -= width;\n                index++;\n            }\n"),
+    ("src/graphics/gaf.cpp", SPEED,
+     "    unsigned char* p = image->pixelsOrLayers;\n    while (count--) {\n        if (*p != image->transparency) {\n            *p = 0;\n",
+     "    unsigned char* p = image->pixelsOrLayers;\n    const unsigned char clear = image->transparency;\n"
+     "    if (clear == 0) {\n        memset(p, 0, count);\n        return;\n    }\n"
+     "    for (; count > 0 && ((unsigned int)p & 3) != 0; count--, p++)\n        if (*p != clear)\n            *p = 0;\n"
+     "    // Four pixels at a time: 0x80 in each byte that differs from the clear colour.\n"
+     "    for (; count >= 4; count -= 4, p += 4) {\n        unsigned int four = *(unsigned int*)p;\n"
+     "        unsigned int other = four ^ clear * 0x01010101u;\n"
+     "        other = (((other & 0x7f7f7f7fu) + 0x7f7f7f7fu) | other) & 0x80808080u;\n"
+     "        *(unsigned int*)p = four & ~((other >> 7) * 255u);\n    }\n"
+     "    while (count--) {\n        if (*p != image->transparency) {\n            *p = 0;\n"),
+    # A Ref is an offset from the block's start: every use called a function.
+    ("src/state/block.cpp", INLINE, "char* g_base;\nunsigned int g_failSize;\n",
+     "}\n\nchar* g_simBlockBase;\n#define g_base g_simBlockBase\n\nnamespace {\n\nunsigned int g_failSize;\n"),
+    ("interfaces/ref.h", INLINE, "// Reports a pointer outside the state block named",
+     "extern char* g_simBlockBase;\n\n// Reports a pointer outside the state block named"),
+    ("interfaces/ref.h", INLINE, "(unsigned int)((const char*)p - (const char*)SimBlockBase());",
+     "(unsigned int)((const char*)p - g_simBlockBase);"),
+    ("interfaces/ref.h", INLINE, "(T*)((char*)SimBlockBase() + offset)", "(T*)(g_simBlockBase + offset)"),
+    # Nothing is recorded or replayed without the harness.
+    ("interfaces/ref.h", NO_HARNESS, "        if (p != 0 && !SimOwns(p) && HarnessTestMode())\n            RefOutsideBlock(REF_SIGNATURE);\n",
+     "#ifndef TA_NO_HARNESS\n        if (p != 0 && !SimOwns(p) && HarnessTestMode())\n            RefOutsideBlock(REF_SIGNATURE);\n#endif\n"),
+    ("src/harness/replay.h", NO_HARNESS,
+     "    explicit ReplayImport(int id) : id(id), active(ReplayOwned()), answering(ReplayAnswerHook() != nullptr && !ReplayAnswerBusy()), nested(false), count(0)\n    {\n",
+     "#ifdef TA_NO_HARNESS\n    __forceinline explicit ReplayImport(int id) : id(id), active(false), answering(false), nested(false), count(0)\n    {\n#else\n"
+     "    explicit ReplayImport(int id) : id(id), active(ReplayOwned()), answering(ReplayAnswerHook() != nullptr && !ReplayAnswerBusy()), nested(false), count(0)\n    {\n#endif\n"),
+    ("src/harness/replay.h", NO_HARNESS, "    ~ReplayImport()\n    {\n",
+     "#ifdef TA_NO_HARNESS\n    __forceinline\n#endif\n    ~ReplayImport()\n    {\n"),
+    # The load data has no region of its own without the modules: an address is a pointer.
+    ("src/state/load_data.h", NO_HARNESS, "int __stdcall LoadStepGafSequence(void* cursor);\n",
+     "int __stdcall LoadStepGafSequence(void* cursor);\n\n#if defined(TA_NO_HARNESS) && !defined(TA_LOAD_DATA_SELF)\n"
+     "#define LoadNative(address) ((void*)(address))\n#define LoadNativeOrOwn(address) ((void*)(address))\n#endif\n"),
+    ("src/state/load_data.cpp", NO_HARNESS, "#include \"load_data.h\"\n", "#define TA_LOAD_DATA_SELF\n#include \"load_data.h\"\n"),
+    # The bit-exact maths. The badge calculates doubles in software: a rotation
+    # took 1,100 instructions. tools/host/maths_test.sh compares each with the
+    # fork's own code, which stays as the _slow twin.
+    ("lib/bitexact/fixed_trig.c", SPEED, "#include \"bx_tables.h\"\n", "#include \"bx_tables.h\"\n#include \"ta_fast.h\"\n"),
+    ("lib/bitexact/fixed_trig.c", SPEED, "    x = xz[0];\n    y = xz[1];\n",
+     "    x = xz[0];\n    y = xz[1];\n"
+     "    if (ta_rotate(x, y, e, (e[4] >> 16) ^ mirrored, xz))\n        return;\n"),
+    # The pieces of the models: 63% of the samples in a battle of 230 to 270 units on the badge (build 2).
+    # All points of a piece have the same angles, so the table is read once for them.
+    ("lib/bitexact/fixed_trig.c", SPEED, "/* FUNCTION: 0x4b71a7 */\n",
+     "void ta_turn_piece(const bx_i16 *angles, bx_i32 *offset, bx_i32 *points, int count, const bx_i32 *delta)\n{\n"
+     "    ta_turn turn[3];\n\n"
+     "    ta_turn_set(&turn[0], angles[0], bx_sincos_table);\n    ta_turn_set(&turn[1], angles[1], bx_sincos_table);\n"
+     "    ta_turn_set(&turn[2], angles[2], bx_sincos_table);\n"
+     "    ta_turn_points(turn, offset, 1, delta, bx_RotatePoint2D);\n"
+     "    ta_turn_points(turn, points, count, delta, bx_RotatePoint2D);\n}\n\n/* FUNCTION: 0x4b71a7 */\n"),
+    ("src/scripts/object_state.cpp", SPEED,
+     "            RotateByAngles(offset, offset, (short*)angles);\n            int count = PIECE_OBJECT(piece)->vertexCount;\n"
+     "            for (int i = count - 1; i >= 0; i--)\n"
+     "                RotateByAngles(&piece->points[i], &piece->points[i], (short*)angles);\n"
+     "            offset->x += delta->x;\n            offset->y += delta->y;\n            offset->z += delta->z;\n"
+     "            count = PIECE_OBJECT(piece)->vertexCount;\n            for (int j = count - 1; j >= 0; j--) {\n"
+     "                Vec3* p = &piece->points[j];\n                p->x += delta->x;\n                p->y += delta->y;\n"
+     "                p->z += delta->z;\n            }\n",
+     "            ta_turn_piece((const short*)angles, (int*)offset, (int*)piece->points.get(), PIECE_OBJECT(piece)->vertexCount,\n"
+     "                          (const int*)delta);\n"),
+    ("src/scripts/object_state.cpp", SPEED, "// FUNCTION: 0x45b150\nvoid __fastcall TransformPieces(",
+     "extern \"C\" void __cdecl ta_turn_piece(const short* angles, int* offset, int* points, int count, const int* delta);\n"
+     "// FUNCTION: 0x45b150\nvoid __fastcall TransformPieces("),
+    ("lib/bitexact/fixed_trig.c", SPEED, "    if (x == 0 && z == 0)\n        return 0;\n",
+     "    if (x == 0 && z == 0)\n        return 0;\n    if (ta_angle(x, z, &k))\n        return k;\n"),
+    ("lib/bitexact/ext.c", SPEED, "bx_ext bx_ext_div(bx_ext a, bx_ext b)\n{\n",
+     "#include \"ta_fast.h\"\n\nbx_ext bx_ext_div(bx_ext a, bx_ext b)\n{\n"
+     "    if (a.m != 0) {\n        bx_ext quick;\n        quick.m = ta_ext_div(a.m, b.m, &quick.e);\n"
+     "        quick.e += a.e - b.e;\n        return quick;\n    }\n"),
+    ("lib/bitexact/ext.c", SPEED, "bx_ext bx_ext_sqrt(bx_ext a)\n{\n",
+     "bx_ext bx_ext_sqrt(bx_ext a)\n{\n"
+     "    if (a.m != 0) {\n        bx_ext quick;\n        quick.m = ta_ext_sqrt(a.m, a.e & 1, &quick.e);\n"
+     "        quick.e += (a.e - ((a.e & 1) ? 65 : 66)) / 2 + 1;\n        return quick;\n    }\n"),
+    ("lib/bitexact/sqrt.c", SPEED, "#include \"internal.h\"\n", "#include \"internal.h\"\n#include \"ta_fast.h\"\n"),
+    ("lib/bitexact/sqrt.c", SPEED, "    m = bits & BX_MANTISSA;\n    if (e == 0) {\n",
+     "    if (e != 0)\n        return bx_from_bits(ta_sqrt_bits(bits));\n    m = bits & BX_MANTISSA;\n    if (e == 0) {\n"),
+    # A gun that aims high asks for two of these: 80,000 instructions each.
+    ("lib/bitexact/acos.c", SPEED, "#include \"internal.h\"\n", "#include \"internal.h\"\n#include \"ta_fast.h\"\n"),
+    ("lib/bitexact/acos.c", SPEED, "    s = bx_sqrt((1.0 + x) * (1.0 - x));\n",
+     "    s = bx_sqrt((1.0 + x) * (1.0 - x));\n    bx_u64 quick;\n"
+     "    if (ta_acos(bx_bits_of(x), bx_bits_of(s), &quick))\n        return bx_from_bits(quick);\n"),
+    # A script has 8 threads of 164 bytes, most of them unused. The walk ends
+    # after the last one in use, which the script's own count tells. The count
+    # can be too low after a thread that another one stopped goes on: then
+    # (ta_threads_miscounted) all are looked at, as in the original.
+    ("src/scripts/cob.cpp", SPEED, "// FUNCTION: 0x4b0610\nCobScript::CobScript()\n",
+     "static int ta_threads_miscounted;\n"
+     "#define TA_THREAD_RUNS(c) do { if ((c)->state == 0) ta_threads_miscounted = 1; } while (0)\n"
+     "#define TA_RUN_THREADS(elapsed) do { \\\n"
+     "        int below = 0; \\\n"
+     "        for (int j = 0; j < 8; j++) { \\\n"
+     "            if (channels[j].state != 0) { \\\n"
+     "                RunThread(j, (elapsed)); \\\n"
+     "                below = 0; \\\n"
+     "                for (int k = 0; k <= j; k++) \\\n"
+     "                    below += channels[k].state != 0; \\\n"
+     "            } \\\n"
+     "            if (below == activeCount && !ta_threads_miscounted) \\\n"
+     "                break; \\\n"
+     "        } \\\n"
+     "    } while (0)\n\n"
+     "// FUNCTION: 0x4b0610\nCobScript::CobScript()\n"),
+    ("src/scripts/cob.cpp", SPEED, "        for (int j = 0; j < 8; j++)\n            RunThread(j, elapsed);\n",
+     "        TA_RUN_THREADS(elapsed);\n"),
+    ("src/scripts/cob.cpp", SPEED, "                c->state = 0x2100000;\n",
+     "                TA_THREAD_RUNS(c);\n                c->state = 0x2100000;\n"),
+    ("src/scripts/cob.cpp", SPEED, "                c->state = 0x2200000;\n",
+     "                TA_THREAD_RUNS(c);\n                c->state = 0x2200000;\n"),
+    ("src/scripts/cob.cpp", SPEED, "                c->state = 0x2400000;\n",
+     "                TA_THREAD_RUNS(c);\n                c->state = 0x2400000;\n"),
+    ("src/scripts/cob.cpp", SPEED, "                c->state = 0x2800000;\n",
+     "                TA_THREAD_RUNS(c);\n                c->state = 0x2800000;\n"),
+    ("src/scripts/cob.cpp", SPEED, "                c->state = 0;\n                activeCount--;\n                Wake(channel);\n",
+     "                TA_THREAD_RUNS(c);\n                c->state = 0;\n                activeCount--;\n                Wake(channel);\n"),
+    ("src/scripts/cob.cpp", SPEED, "                c->state = 0;\n                running = 0;\n                activeCount--;\n",
+     "                TA_THREAD_RUNS(c);\n                c->state = 0;\n                running = 0;\n                activeCount--;\n"),
+    ("src/scripts/cob.cpp", SPEED, "    activeCount = big.activeCount;\n",
+     "    activeCount = big.activeCount;\n    int inUse = 0;\n    for (int n = 0; n < 8; n++)\n"
+     "        inUse += channels[n].state != 0;\n    if (inUse != activeCount)\n        ta_threads_miscounted = 1;\n"),
+    # The harness in the badge's library, for tools/host/rvrun (TA_HARNESS=1).
+    # Its block scan, which needs SSE2 and thread storage, does not work there.
+    ("src/harness/block_scan.cpp", BADGE,
+     "__declspec(thread) unsigned g_depth;\n__declspec(thread) unsigned g_curSite;\n__declspec(thread) const char* g_curTag;\n",
+     "#ifndef __i386__\n#define __builtin_ia32_movmskps(lanes) 0xf\n#define thread_word\n#else\n"
+     "#define thread_word __declspec(thread)\n#endif\n"
+     "thread_word unsigned g_depth;\nthread_word unsigned g_curSite;\nthread_word const char* g_curTag;\n"),
+    # The colouring of a unit that is being built.
+    ("src/graphics/model_render.cpp", SPEED,
+     '    for (int i = 0; i < img->width * img->height; i++) {\n'
+     '        unsigned char* p = &img->pixelsOrLayers[i];\n'
+     '        if (img->pixelsOrLayers[i] != img->transparency) {\n'
+     '            int c;\n'
+     '            if (img->scratch[i] < low)\n'
+     '                c = below;\n'
+     '            else if (img->scratch[i] >= level)\n'
+     '                c = above;\n'
+     '            else\n'
+     '                c = between;\n'
+     '            switch (c) {\n'
+     '            case -2:\n'
+     '                *p = img->transparency;\n'
+     '                break;\n'
+     '            case -1:\n'
+     '                break;\n'
+     '            default:\n'
+     '                *p = c;\n'
+     '            }\n'
+     '        }\n'
+     '    }\n',
+     '    // Every value once, and four clear pixels at a time.\n'
+     '    unsigned char* p = img->pixelsOrLayers;\n'
+     '    const unsigned char* shade = img->scratch;\n'
+     '    const unsigned char clear = img->transparency;\n'
+     '    const unsigned int clear4 = clear * 0x01010101u;\n'
+     '    if (above == -2) above = clear;\n'
+     '    if (below == -2) below = clear;\n'
+     '    if (between == -2) between = clear;\n'
+     '    for (int left = img->width * img->height; left > 0; left--, p++, shade++) {\n'
+     '        while (left >= 4 && ((unsigned int)p & 3) == 0 && *(unsigned int*)p == clear4) {\n'
+     '            p += 4;\n'
+     '            shade += 4;\n'
+     '            left -= 4;\n'
+     '        }\n'
+     '        if (left == 0)\n'
+     '            break;\n'
+     '        if (*p == clear)\n'
+     '            continue;\n'
+     '        int c = *shade < low ? below : *shade >= level ? above : between;\n'
+     '        if (c != -1)\n'
+     '            *p = (unsigned char)c;\n'
+     '    }\n'),
+    # The game's marks between its parts also feed ta_times.cpp: a line in the
+    # log every 10 seconds.
+    ("src/ingame/info_panel.cpp", SPEED,
+     "void FrameTimers::AccumulateProfileTime(int param_1)\n{\n    unsigned int result = GetMilliseconds();\n",
+     "void FrameTimers::AccumulateProfileTime(int param_1)\n{\n    unsigned int result = GetMilliseconds();\n"
+     "#ifdef TA_NO_HARNESS\n    ta_time_mark(param_1, result);\n#endif\n"),
+    ("src/ingame/info_panel.cpp", SPEED,
+     "    if (param_1 != 0 && param_2 != 0)\n        FlipScreen();\n    g_game->timers.AccumulateProfileTime(3);\n",
+     "    g_game->timers.AccumulateProfileTime(3);\n    if (param_1 != 0 && param_2 != 0)\n        FlipScreen();\n"
+     "#ifdef TA_NO_HARNESS\n    ta_time_mark(9, GetMilliseconds());\n#endif\n    g_game->timers.AccumulateProfileTime(3);\n"),
+    ("src/ingame/info_panel.cpp", SPEED,
+     "// FUNCTION: 0x468cf0\nvoid __stdcall DrawBattleFrame(int param_1, int param_2)\n",
+     "extern \"C\" void __cdecl ta_time_mark(int part, unsigned int now);\n"
+     "// FUNCTION: 0x468cf0\nvoid __stdcall DrawBattleFrame(int param_1, int param_2)\n"),
+    ("src/ingame/game_dialogs.cpp", SPEED,
+     "    ExpireOldestMessage();\n    AccumulateProfileTime(&g_game->timers, 8);\n",
+     "    ExpireOldestMessage();\n    AccumulateProfileTime(&g_game->timers, 8);\n"
+     "#ifdef TA_NO_HARNESS\n    int units = 0;\n    for (int i = 0; i < 10; i++)\n"
+     "        units += g_game->players[i].unitCount;\n    ta_time_report(g_game->ticks, units);\n#endif\n"),
+    ("src/ingame/game_dialogs.cpp", SPEED,
+     "static inline void AccumulateProfileTime(FrameTimers* timers, int i)\n{\n    unsigned int t = GetMilliseconds();\n",
+     "extern \"C\" void __cdecl ta_time_mark(int part, unsigned int now);\n"
+     "static inline void AccumulateProfileTime(FrameTimers* timers, int i)\n{\n    unsigned int t = GetMilliseconds();\n"
+     "#ifdef TA_NO_HARNESS\n    ta_time_mark(i, t);\n#endif\n"),
+    ("src/ingame/game_dialogs.cpp", SPEED,
+     "void __stdcall RunGameSteps(int showStats)\n{\n",
+     "extern \"C\" void __cdecl ta_time_report(int ticks, int units);\n"
+     "void __stdcall RunGameSteps(int showStats)\n{\n"),
+    # --- Game time (end) ---
 )
 
 # Only with TA_BADGE=1.
@@ -233,6 +581,11 @@ LOW_MEMORY_EDITS = (
 
 # (declarations, files that need them at their top)
 DECLARING = (
+    ('#include "ta_walk.h"\n', ("src/units/units.cpp", "src/map/radar_capture.cpp", "src/ingame/selection.cpp",
+                                "src/ingame/info_panel.cpp", "src/map/pass_map.cpp", "src/units/factory_index.cpp",
+                                "src/map/line_of_sight_index.cpp", "src/ai/player_ai.cpp", "src/ai/ai_player.cpp",
+                                "src/seams/economy_world.cpp", "src/game/scheduler.cpp", "src/map/features.cpp",
+                                "src/ingame/game_dialogs.cpp")),
     ("int __cdecl ta_room_for_unit(unsigned short);\nint __cdecl ta_room_for_wreck(void*);\n",
      ("src/units/units.cpp", "src/map/features.cpp")),
     ("int __cdecl ta_room_for_save(void);\n", ("src/game/savegame.cpp",)),
@@ -245,6 +598,7 @@ DECLARING = (
     (DECLARE_SCRIPTS, ("src/scripts/unit_script_alloc.cpp", "src/scripts/cob.cpp", "src/scripts/object_state.cpp",
                        "src/units/unit_types.cpp", "src/units/units.cpp")),
     (DECLARE_SOUNDS, ("src/sound/sound.cpp",)),
+    (DECLARE_FRAMES, ("src/graphics/surface.cpp", "src/gui/mouse.cpp")),
     (DECLARE_FEATURES, ("src/map/features.cpp",)),
     (DECLARE_MATCH, ("src/game/main_loop.cpp", "src/frontend/frontend.cpp", "src/frontend/campaign_menu.cpp")),
     (DECLARE_MAPS, ("src/map/line_of_sight.cpp", "src/frontend/skirmish_menu.cpp")),

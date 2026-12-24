@@ -293,6 +293,13 @@ void tan_start(tan_fatal_fn fatal)
     prints_to_log();
     read_options();
     tan_float_test();
+    {
+        const char *bench = getenv("TA_BENCH");
+
+        /* Before the simulation block takes its 14 MB. */
+        if (bench != NULL && *bench != '\0' && strcmp(bench, "0") != 0)
+            tan_bench();
+    }
     tan_mem_init();
     ta_mem_report("start");
 

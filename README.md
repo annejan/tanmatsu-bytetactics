@@ -138,7 +138,8 @@ zlib libraries. The program looks for the game in Steam's usual folder;
 
 Not open source as a whole. The game code is derived from Total Annihilation
 and nobody offers a licence for it. The port's own files are MIT where they
-say so. [LICENSE](LICENSE) has the details.
+say so, and `components/esp_driver_ppa` is Espressif's driver (Apache-2.0).
+[LICENSE](LICENSE) has the details.
 
 Total Annihilation is a trademark of its owner. This project is not connected
 with or approved by the owner.

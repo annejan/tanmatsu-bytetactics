@@ -129,6 +129,20 @@ static inline __attribute__((always_inline)) void mask_rows(enum mask_op op, uin
         for (; n >= 4; n -= 4, dp += 4, sp += 4) {
             const pixel4 *four = __builtin_assume_aligned(sp, 4);
             if (*four == key4) continue;
+            if (op == MASK_REMAP) {
+                /* No pixel of the four is the key: the source needs no more
+                 * looks, unless the pixels written are these four themselves. */
+                uint32_t other = *four ^ key4;
+                if (((other - 0x01010101u) & ~other & 0x80808080u) == 0
+                    && (uint32_t)(dp - sp) + 3u > 6u) {
+                    const uint8_t *map = (const uint8_t *)table;
+                    dp[0] = map[dp[0]];
+                    dp[1] = map[dp[1]];
+                    dp[2] = map[dp[2]];
+                    dp[3] = map[dp[3]];
+                    continue;
+                }
+            }
             mask_pixel(op, dp, sp, key, table);
             mask_pixel(op, dp + 1, sp + 1, key, table);
             mask_pixel(op, dp + 2, sp + 2, key, table);

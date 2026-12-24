@@ -3,6 +3,9 @@
 # SPDX-License-Identifier: MIT
 """Shows where the game's thread spent its time, from /sd/totala/profile.bin.
 
+Then what the tasks of the other core did: the scan-out, the sound, the music.
+A file of build 2 or before has the game's thread only.
+
     tools/host/profile_report.py profile.bin build/tanmatsu/application.elf
     tools/host/profile_report.py profile.bin application.elf --from 120 --to 200
 
@@ -22,6 +25,8 @@ import subprocess
 import sys
 
 HEAD = struct.Struct("<8sIII20s")
+HELPER = struct.Struct("<III")  # in a TAPROF2 file, after HEAD: samples, period, names
+TASK_NAME = 16
 SAMPLE = struct.Struct("<8I")
 BLOCKED = (2, 3)  # eBlocked, eSuspended
 
@@ -96,14 +101,31 @@ def read(path):
     if len(data) < HEAD.size:
         sys.exit("%s: too short" % path)
     magic, count, size, period, elf = HEAD.unpack_from(data)
-    if magic.rstrip(b"\0") != b"TAPROF1" or size != SAMPLE.size:
+    magic = magic.rstrip(b"\0")
+    if magic not in (b"TAPROF1", b"TAPROF2") or size != SAMPLE.size:
         sys.exit("%s: not a profile of this version" % path)
-    have = (len(data) - HEAD.size) // SAMPLE.size
-    if have < count:
-        print("The file is cut off: %d of %d samples." % (have, count))
-        count = have
-    samples = [SAMPLE.unpack_from(data, HEAD.size + i * SAMPLE.size) for i in range(count)]
-    return samples, period, elf.split(b"\0")[0].decode("ascii", "replace")
+    at = HEAD.size
+    helper_count = helper_period = 0
+    names = []
+    if magic == b"TAPROF2":
+        if len(data) < at + HELPER.size:
+            sys.exit("%s: too short" % path)
+        helper_count, helper_period, n = HELPER.unpack_from(data, at)
+        at += HELPER.size
+        names = [data[at + i * TASK_NAME:at + (i + 1) * TASK_NAME].split(b"\0")[0].decode("ascii", "replace")
+                 for i in range(n)]
+        at += n * TASK_NAME
+
+    def take(at, count):
+        have = max(0, len(data) - at) // SAMPLE.size
+        if have < count:
+            print("The file is cut off: %d of %d samples." % (have, count))
+            count = have
+        return [SAMPLE.unpack_from(data, at + i * SAMPLE.size) for i in range(count)]
+
+    samples = take(at, count)
+    helper = take(at + count * SAMPLE.size, helper_count)
+    return samples, period, elf.split(b"\0")[0].decode("ascii", "replace"), helper, helper_period, names
 
 
 def main():
@@ -115,11 +137,12 @@ def main():
     parser.add_argument("--lines", type=int, default=40)
     args = parser.parse_args()
 
-    samples, period, elf = read(args.profile)
+    samples, period, elf, helper, helper_period, names = read(args.profile)
     have = hashlib.sha256(open(args.elf, "rb").read()).hexdigest()
     if not elf or not have.startswith(elf):
         print("WARNING: the profile is of ELF %s, this file is %s: the names are wrong.\n" % (elf, have[:len(elf) or 9]))
     samples = [s for s in samples if args.start * 1000 <= s[0] < args.end * 1000]
+    helper = [s for s in helper if args.start * 1000 <= s[0] < args.end * 1000]
     if not samples:
         sys.exit("no samples in that time")
     symbols = Symbols(args.elf)
@@ -129,12 +152,12 @@ def main():
     print("%d samples from %.1f to %.1f s, one in about %d ms" % (total, samples[0][0] / 1e3, samples[-1][0] / 1e3, period))
     print("working %.1f%%, waiting %.1f%%" % (100.0 * len(busy) / total, 100.0 * len(waits) / total))
 
-    def table(title, rows, key):
+    def table(title, rows, key, total=total, lines=args.lines):
         counts = collections.Counter(key(s) for s in rows)
         counts.pop(None, None)
         symbols.demangle(n for k in counts for n in (k if isinstance(k, tuple) else (k,)))
         print("\n%s (%% of all samples)" % title)
-        for k, n in counts.most_common(args.lines):
+        for k, n in counts.most_common(lines):
             text = " < ".join(short(symbols.show(x)) for x in k) if isinstance(k, tuple) else symbols.show(k)
             print("%6d %5.1f%%  %s" % (n, 100.0 * n / total, text))
 
@@ -151,6 +174,18 @@ def main():
     table("Working, by function", busy, lambda s: symbols.name(s[1]))
     table("Working, by function and likely callers", busy, chain)
     table("Waiting, by likely callers", waits, chain)
+
+    if helper:
+        def task(s):
+            return names[s[3]] if s[3] < len(names) else "(no name)"
+
+        print("\nCore 1: %d samples, one in about %d ms" % (len(helper), helper_period))
+        table("Core 1, by task", helper, task, len(helper))
+        for name, n in collections.Counter(map(task, helper)).most_common():
+            if not name.startswith("IDLE") and n * 100 >= len(helper):
+                rows = [s for s in helper if task(s) == name]
+                table("Core 1, %s, by function" % name, rows, lambda s: symbols.name(s[1]), len(helper), 12)
+                table("Core 1, %s, by function and likely callers" % name, rows, chain, len(helper), 12)
 
 
 if __name__ == "__main__":

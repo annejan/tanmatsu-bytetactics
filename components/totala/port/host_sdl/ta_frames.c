@@ -2,35 +2,53 @@
 /*
  * The display of interfaces/host.h as plain memory. No SDL in this file.
  *
- * Three 8-bit frames can exist: the front and the back frame of the
- * full-screen display, and the windowed frame. Rows are (width + 3) & ~3
- * bytes apart, which is the pitch the game assumes for the windowed frame.
+ * The "screen" is the picture a monitor would show now. Its rows are `width`
+ * bytes apart. The scan-out and the screenshots read it, one reader at a
+ * time, and nobody writes into a picture while it is read: the readers never
+ * see a frame that is half drawn.
  *
- * The "screen" is a fourth block: the picture a monitor would show now.
- * A present call, or the unlock of the front frame, copies into it. The
- * game writes into its frames at any time and from two threads; the screen
- * changes only inside these functions and under g_lock, so the scan-out and
- * the screenshots never see a frame that is half drawn.
+ * The full-screen display has three such pictures: the screen, which is also
+ * its front frame, the back frame and a spare one. The game puts each new
+ * picture in the back frame (ta_frame_next), and ta_frame_show() swaps the
+ * pointers. The frame that is still being read is never the next back frame,
+ * so the game does not wait for the scan-out and the picture is copied once.
+ * The game's cursor thread draws into the screen itself, when no one reads it.
+ *
+ * The windowed frame stands apart, because the game keeps its address. A
+ * present call copies it to the screen. Its rows are (width + 3) & ~3 bytes
+ * apart, which is the pitch the game assumes for it.
  */
 #include "../../btm/interfaces/host.h"
 
+#include "../ta_port.h"
 #include "ta_pres.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MAX_SIDE 4096
+/* A reader waits this long at most for a front frame that the game locked: the cursor takes far less. */
+#define WRITER_MS 100
 
+/* For everything below. Held for a short time only: a reader does not keep it while it reads. */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+/* One reader at a time. Taken before g_lock; also by the calls that free the frames. */
+static pthread_mutex_t g_reader = PTHREAD_MUTEX_INITIALIZER;
+/* A reader or a writer of a picture is done. */
+static pthread_cond_t g_done = PTHREAD_COND_INITIALIZER;
 
 /* The full-screen display. On Windows this is DirectDraw. */
 static int g_dd_open;
 static int g_dd_width;
 static int g_dd_height;
-static unsigned char *g_front;
 static unsigned char *g_back;
+static unsigned char *g_spare;          /* can be missing: the game then waits for the scan-out at times */
+static int g_writers;                   /* locks of the front frame */
+static int g_exact;                     /* since its lock only ta_frame_front_put() wrote into it */
+static int g_next_is_front;             /* ta_frame_next() gave the front frame: there is no back frame */
 static unsigned char g_dd_palette[1024];
 static int g_dd_palette_set;
 
@@ -41,7 +59,7 @@ static int g_windowed_height;
 static unsigned char g_windowed_palette[1024];
 static int g_windowed_palette_set;
 
-/* The monitor. */
+/* The monitor. While the full-screen display is set up this is its front frame. */
 static unsigned char *g_screen;
 static int g_screen_width;
 static int g_screen_height;
@@ -51,6 +69,28 @@ static int g_changed;
 /* The changed part of the picture: the game's cursor thread presents its small rectangle 30 times a second. */
 static int g_part_x0, g_part_y0, g_part_x1, g_part_y1;
 #endif
+
+/* What the reader got. It stays the same until the reader is done. */
+static const unsigned char *g_reading;
+static uint32_t g_read_colours[256];
+#ifdef ESP_PLATFORM
+static int g_read_x0, g_read_y0, g_read_x1, g_read_y1;
+#endif
+
+/* Since the last line in the log. */
+static struct {
+    unsigned pictures;          /* ta_frame_show() */
+    unsigned same;              /* of these, equal to the one before */
+    unsigned unseen;            /* replaced before the scan-out took them */
+    unsigned cursor;            /* locks of the front frame, or rectangles of the windowed frame */
+    unsigned cursor_new;        /* of these, with a change */
+    unsigned wait_us;           /* the game's thread: for a frame that the scan-out has */
+    unsigned copy_us;           /* from ta_frame_next() to ta_frame_show(): the copy and the cursor */
+    unsigned compare_us;
+    unsigned cursor_wait_us;
+} g_count;
+static uint64_t g_next_us;
+static int g_shown_unread;      /* the last picture of ta_frame_show() is not taken yet */
 
 static int g_desktop_width = 1024;
 static int g_desktop_height = 768;
@@ -93,19 +133,64 @@ static void all_changed(void)
     part_changed(0, 0, MAX_SIDE, MAX_SIDE);
 }
 
-/* Copies one row of a frame to the monitor. */
-static void row_show(int row, int x, const unsigned char *from, int count)
+/* Waits until no reader has this frame. Releases g_lock meanwhile. */
+static void wait_unread(const unsigned char *frame)
 {
-    unsigned char *to = g_screen + (size_t)row * (size_t)g_screen_width + x;
+    while (g_reading != NULL && g_reading == frame) {
+        pthread_cond_wait(&g_done, &g_lock);
+    }
+}
 
 #ifdef ESP_PLATFORM
-    /* The menus and the cursor thread present the same bytes again and again: those rows need no scan-out. */
-    if (memcmp(to, from, (size_t)count) == 0) {
-        return;
+/*
+ * The first and the last row that differ, or 0 when none does. The scan-out
+ * takes the rows between them in any case, so nothing is read there: in a
+ * battle this ends after a few rows, and only a picture that repeats (menus)
+ * is read to its end.
+ */
+static int rows_differ(const unsigned char *a, int a_pitch, const unsigned char *b, int b_pitch, int width, int height,
+                       int *first, int *last)
+{
+    int y0 = 0;
+    int y1 = height - 1;
+
+    while (y0 < height
+           && memcmp(a + (size_t)y0 * (size_t)a_pitch, b + (size_t)y0 * (size_t)b_pitch, (size_t)width) == 0) {
+        y0++;
     }
-    part_changed(x, row, x + count, row + 1);
+    if (y0 == height) {
+        return 0;
+    }
+    while (y1 > y0
+           && memcmp(a + (size_t)y1 * (size_t)a_pitch, b + (size_t)y1 * (size_t)b_pitch, (size_t)width) == 0) {
+        y1--;
+    }
+    *first = y0;
+    *last = y1;
+    return 1;
+}
 #endif
-    memcpy(to, from, (size_t)count);
+
+/* Copies a rectangle that lies on the screen to it. No reader has the screen. Returns 1 when something changed. */
+static int screen_put(int x, int y, const unsigned char *from, int pitch, int width, int height)
+{
+    int first = 0;
+    int last = height - 1;
+    int row;
+
+#ifdef ESP_PLATFORM
+    /* The menus and the cursor thread present the same bytes again and again: that needs no scan-out. */
+    if (!rows_differ(g_screen + (size_t)y * (size_t)g_screen_width + x, g_screen_width, from, pitch, width, height,
+                     &first, &last)) {
+        return 0;
+    }
+#endif
+    for (row = first; row <= last; row++) {
+        memcpy(g_screen + (size_t)(y + row) * (size_t)g_screen_width + x, from + (size_t)row * (size_t)pitch,
+               (size_t)width);
+    }
+    part_changed(x, y + first, x + width, y + last + 1);
+    return 1;
 }
 
 static void screen_resize(int width, int height)
@@ -122,27 +207,20 @@ static void screen_resize(int width, int height)
     all_changed();
 }
 
-/* Puts a whole frame on the monitor. */
-static void screen_show(const unsigned char *frame, int width, int height)
+/* Puts the whole windowed frame on the monitor. */
+static void windowed_show(void)
 {
-    int pitch = pitch_of(width);
-    int row;
+    int width = g_windowed_width;
+    int height = g_windowed_height;
 
-    if (frame == NULL) {
-        return;
-    }
+    wait_unread(g_screen);
     if (width != g_screen_width || height != g_screen_height || g_screen == NULL) {
         screen_resize(width, height);
         if (g_screen == NULL) {
             return;
         }
     }
-    for (row = 0; row < height; row++) {
-        row_show(row, 0, frame + (size_t)row * (size_t)pitch, width);
-    }
-#ifndef ESP_PLATFORM
-    g_changed = 1;
-#endif
+    (void)screen_put(0, 0, g_windowed, pitch_of(width), width, height);
 }
 
 /* The palette of the frame on the monitor: the full-screen display's while it is set up. */
@@ -169,10 +247,13 @@ static void colours_rebuild(void)
 
 static void dd_free(void)
 {
-    free(g_front);
+    /* The picture stays on the monitor. */
     free(g_back);
-    g_front = NULL;
+    free(g_spare);
     g_back = NULL;
+    g_spare = NULL;
+    g_writers = 0;
+    g_next_is_front = 0;
     g_dd_open = 0;
     g_dd_palette_set = 0;
 }
@@ -196,33 +277,90 @@ static int windowed_palette_active(void)
     return g_windowed != NULL && !g_dd_open;
 }
 
-static unsigned char *dd_frame(int which)
+static unsigned char *frame_alloc(int pitch, int height)
 {
-    return which == HOST_FRAME_FRONT ? g_front : g_back;
+    return calloc((size_t)pitch * (size_t)height, 1);
 }
 
-static unsigned char *frame_alloc(int width, int height)
+static unsigned char *dd_frame(int which)
 {
-    return calloc((size_t)pitch_of(width) * (size_t)height, 1);
+    if (!g_dd_open) {
+        return NULL;
+    }
+    return which == HOST_FRAME_FRONT ? g_screen : g_back;
+}
+
+/* For the calls that can free frames: no reader has one. */
+static void lock_all(void)
+{
+    pthread_mutex_lock(&g_reader);
+    pthread_mutex_lock(&g_lock);
+}
+
+static void unlock_all(void)
+{
+    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_reader);
+}
+
+/* After a change of the monitor picture, outside every lock. */
+static void shown(int changed)
+{
+    atomic_fetch_add(&g_calls, 1);
+#ifdef ESP_PLATFORM
+    if (!changed) {
+        return;
+    }
+#else
+    (void)changed;
+#endif
+    ta_video_poke();
 }
 
 /* ---- For the scan-out and the screenshots -------------------------------- */
 
 void ta_frames_screen_lock(const unsigned char **pixels, int *width, int *height, const uint32_t **colours, int scan)
 {
+    pthread_mutex_lock(&g_reader);
     pthread_mutex_lock(&g_lock);
+    if (g_writers > 0) {
+        struct timespec until;
+
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += WRITER_MS * 1000000L;
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_nsec -= 1000000000L;
+            until.tv_sec++;
+        }
+        while (g_writers > 0 && pthread_cond_timedwait(&g_done, &g_lock, &until) == 0) {
+        }
+    }
+    g_reading = g_screen;
+    memcpy(g_read_colours, g_colours, sizeof(g_read_colours));
     *pixels = g_screen;
     *width = g_screen_width;
     *height = g_screen_height;
-    *colours = g_colours;
+    *colours = g_read_colours;
     if (scan) {
+#ifdef ESP_PLATFORM
+        g_read_x0 = g_part_x0;
+        g_read_y0 = g_part_y0;
+        g_read_x1 = g_part_x1 < g_screen_width ? g_part_x1 : g_screen_width;
+        g_read_y1 = g_part_y1 < g_screen_height ? g_part_y1 : g_screen_height;
+#endif
         g_changed = 0;
+        g_shown_unread = 0;
     }
+    pthread_mutex_unlock(&g_lock);
 }
 
 void ta_frames_screen_unlock(void)
 {
+    pthread_mutex_lock(&g_lock);
+    g_reading = NULL;
+    pthread_cond_broadcast(&g_done);
     pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_reader);
 }
 
 void ta_frames_screen_size(int *width, int *height)
@@ -253,11 +391,23 @@ void ta_frames_touch(void)
 #ifdef ESP_PLATFORM
 void ta_frames_changed_part(int *x0, int *y0, int *x1, int *y1)
 {
-    /* The lock with `scan` clears g_changed only. */
-    *x0 = g_part_x0;
-    *y0 = g_part_y0;
-    *x1 = g_part_x1 < g_screen_width ? g_part_x1 : g_screen_width;
-    *y1 = g_part_y1 < g_screen_height ? g_part_y1 : g_screen_height;
+    *x0 = g_read_x0;
+    *y0 = g_read_y0;
+    *x1 = g_read_x1;
+    *y1 = g_read_y1;
+}
+#endif
+
+#ifdef ESP_PLATFORM
+int ta_frames_screen_spare(void)
+{
+    int spare;
+
+    pthread_mutex_lock(&g_lock);
+    /* With no display set up nobody draws: so it is for a moment at each change of the picture's size. */
+    spare = g_dd_open ? g_back != NULL && g_spare != NULL : g_windowed == NULL;
+    pthread_mutex_unlock(&g_lock);
+    return spare;
 }
 #endif
 
@@ -286,6 +436,25 @@ unsigned ta_frames_calls(void)
     return atomic_load(&g_calls);
 }
 
+void ta_frames_log(double seconds)
+{
+    unsigned n, c;
+
+    pthread_mutex_lock(&g_lock);
+    __typeof__(g_count) count = g_count;
+    memset(&g_count, 0, sizeof(g_count));
+    pthread_mutex_unlock(&g_lock);
+    if (count.pictures == 0 && count.cursor == 0) {
+        return;
+    }
+    n = count.pictures != 0 ? count.pictures : 1;
+    c = count.cursor != 0 ? count.cursor : 1;
+    ta_log("pres: game %.1f pictures/s: wait %u us, copy %u us, compare %u us; %u the same, %u never on the panel; "
+           "cursor %.1f/s, %u changed, wait %u us",
+           count.pictures / seconds, count.wait_us / n, count.copy_us / n, count.compare_us / n, count.same,
+           count.unseen, count.cursor / seconds, count.cursor_new, count.cursor_wait_us / c);
+}
+
 /* ---- Display ------------------------------------------------------------- */
 
 int host_display_mode_set(int width, int height, int flags, const unsigned char *palette)
@@ -295,13 +464,13 @@ int host_display_mode_set(int width, int height, int flags, const unsigned char 
     if (width > MAX_SIDE || height > MAX_SIDE) {
         return HOST_DISPLAY_FAILED;
     }
-    pthread_mutex_lock(&g_lock);
+    lock_all();
     if (!(flags & HOST_DISPLAY_PRIMARY_ONLY)) {
         windowed_free();
     }
     dd_free();
     if (flags & HOST_DISPLAY_WINDOWED) {
-        if (width <= 0 || height <= 0 || (g_windowed = frame_alloc(width, height)) == NULL) {
+        if (width <= 0 || height <= 0 || (g_windowed = frame_alloc(pitch_of(width), height)) == NULL) {
             result = HOST_DISPLAY_FAILED;
         } else {
             g_windowed_width = width;
@@ -320,60 +489,56 @@ int host_display_mode_set(int width, int height, int flags, const unsigned char 
             width = g_screen_width > 0 ? g_screen_width : 640;
             height = g_screen_height > 0 ? g_screen_height : 480;
         }
-        if (width <= 0 || height <= 0 || (g_front = frame_alloc(width, height)) == NULL) {
+        if (width <= 0 || height <= 0) {
             result = HOST_DISPLAY_FAILED;
         } else {
-            g_dd_open = 1;
-            g_dd_width = width;
-            g_dd_height = height;
+            if (primary_only && g_screen != NULL && g_screen_width == width && g_screen_height == height) {
+                /* The frame on the screen starts as what the screen shows. */
+                all_changed();
+            } else {
+                screen_resize(width, height);
+            }
             if (!primary_only) {
                 g_back = frame_alloc(width, height);
-                if (g_back == NULL) {
-                    dd_free();
-                    result = HOST_DISPLAY_FAILED;
-                } else if (palette != NULL) {
+                g_spare = frame_alloc(width, height);
+            }
+            if (g_screen == NULL || (!primary_only && g_back == NULL)) {
+                dd_free();
+                result = HOST_DISPLAY_FAILED;
+            } else {
+                g_dd_open = 1;
+                g_dd_width = width;
+                g_dd_height = height;
+                if (!primary_only && palette != NULL) {
                     memcpy(g_dd_palette, palette, sizeof(g_dd_palette));
                     g_dd_palette_set = 1;
                 }
             }
-            if (result != HOST_DISPLAY_OK) {
-                /* Nothing to show. */
-            } else if (primary_only && g_screen != NULL && g_screen_width == width && g_screen_height == height) {
-                /* The frame on the screen starts as what the screen shows. */
-                int row;
-
-                for (row = 0; row < height; row++) {
-                    memcpy(g_front + (size_t)row * (size_t)pitch_of(width),
-                           g_screen + (size_t)row * (size_t)width, (size_t)width);
-                }
-            } else {
-                screen_resize(width, height);
-            }
         }
     }
     colours_rebuild();
-    pthread_mutex_unlock(&g_lock);
+    unlock_all();
     ta_video_poke();
     return result;
 }
 
 void host_display_close(void)
 {
-    pthread_mutex_lock(&g_lock);
+    lock_all();
     if (g_dd_open) {
         dd_free();
         if (g_windowed != NULL) {
             /* The windowed frame was beside it and is on the monitor again. */
-            screen_show(g_windowed, g_windowed_width, g_windowed_height);
+            windowed_show();
             colours_rebuild();
-            pthread_mutex_unlock(&g_lock);
+            unlock_all();
             ta_video_poke();
             return;
         }
     }
     windowed_free();
     colours_rebuild();
-    pthread_mutex_unlock(&g_lock);
+    unlock_all();
 }
 
 int host_display_is_open(void)
@@ -451,6 +616,14 @@ int host_media_version_get(host_media_version *version)
 
 /* ---- Frames -------------------------------------------------------------- */
 
+static void dd_describe(unsigned char *pixels, struct host_frame *frame)
+{
+    frame->pixels = pixels;
+    frame->pitch = g_dd_width;
+    frame->width = g_dd_width;
+    frame->height = g_dd_height;
+}
+
 int host_frame_lock(int which, struct host_frame *frame)
 {
     unsigned char *pixels;
@@ -462,19 +635,27 @@ int host_frame_lock(int which, struct host_frame *frame)
         frame->height = g_windowed_height;
         return HOST_FRAME_OK;
     }
+    pthread_mutex_lock(&g_lock);
     pixels = dd_frame(which);
     if (pixels == NULL) {
+        pthread_mutex_unlock(&g_lock);
         return HOST_FRAME_FAILED;
     }
-    frame->pixels = pixels;
-    frame->pitch = pitch_of(g_dd_width);
-    frame->width = g_dd_width;
-    frame->height = g_dd_height;
+    wait_unread(pixels);
+    if (which == HOST_FRAME_FRONT) {
+        /* A new reader waits until the unlock. */
+        g_writers++;
+        g_exact = 0;
+    }
+    dd_describe(pixels, frame);
+    pthread_mutex_unlock(&g_lock);
     return HOST_FRAME_OK;
 }
 
 int host_frame_unlock(int which)
 {
+    int changed;
+
     if (which == HOST_FRAME_BACK && windowed_back_active()) {
         return 1;
     }
@@ -484,40 +665,160 @@ int host_frame_unlock(int which)
     if (which == HOST_FRAME_FRONT) {
         /* The front frame is the screen: what the game wrote is visible from here on. */
         pthread_mutex_lock(&g_lock);
-        screen_show(g_front, g_dd_width, g_dd_height);
+        if (g_writers > 0) {
+            g_writers--;
+        }
+        if (!g_exact) {
+            all_changed();
+        }
+        g_exact = 0;
+        changed = g_changed;
+        pthread_cond_broadcast(&g_done);
         pthread_mutex_unlock(&g_lock);
-        atomic_fetch_add(&g_calls, 1);
-        ta_video_poke();
+        shown(changed);
     }
     return 1;
+}
+
+int ta_frame_next(struct host_frame *frame)
+{
+    uint64_t start = ta_pres_us();
+
+    pthread_mutex_lock(&g_lock);
+    g_next_is_front = g_dd_open && g_back == NULL;
+    if (g_next_is_front || !g_dd_open) {
+        pthread_mutex_unlock(&g_lock);
+        return host_frame_lock(HOST_FRAME_FRONT, frame);
+    }
+    wait_unread(g_back);
+    dd_describe(g_back, frame);
+    g_next_us = ta_pres_us();
+    g_count.wait_us += (unsigned)(g_next_us - start);
+    pthread_mutex_unlock(&g_lock);
+    return HOST_FRAME_OK;
+}
+
+void ta_frame_show(void)
+{
+    uint64_t copied, compared;
+    unsigned char *old;
+    int first = 0, last = g_dd_height - 1;
+    int differ = 1;
+
+    if (g_next_is_front) {
+        g_next_is_front = 0;
+        (void)host_frame_unlock(HOST_FRAME_FRONT);
+        return;
+    }
+    if (g_back == NULL) {
+        return;
+    }
+    copied = ta_pres_us();
+#ifdef ESP_PLATFORM
+    /* Without g_lock: the game's own lock keeps its other thread out of both frames, and readers only read. */
+    differ = rows_differ(g_screen, g_dd_width, g_back, g_dd_width, g_dd_width, g_dd_height, &first, &last);
+#endif
+    compared = ta_pres_us();
+    pthread_mutex_lock(&g_lock);
+    g_count.pictures++;
+    g_count.copy_us += (unsigned)(copied - g_next_us);
+    g_count.compare_us += (unsigned)(compared - copied);
+    if (differ) {
+        g_count.unseen += (unsigned)g_shown_unread;
+        g_shown_unread = 1;
+        old = g_screen;
+        g_screen = g_back;
+        if (g_spare != NULL && g_reading != g_spare) {
+            g_back = g_spare;
+            g_spare = old;
+        } else {
+            g_back = old;
+        }
+        part_changed(0, first, g_dd_width, last + 1);
+    } else {
+        g_count.same++;
+    }
+    pthread_mutex_unlock(&g_lock);
+    shown(differ);
+}
+
+void ta_frame_front_put(const unsigned char *pixels, int pitch, int width, int height, int x, int y)
+{
+    int x0 = x > 0 ? x : 0;
+    int y0 = y > 0 ? y : 0;
+    int x1, y1;
+
+    pthread_mutex_lock(&g_lock);
+    x1 = x + width < g_dd_width ? x + width : g_dd_width;
+    y1 = y + height < g_dd_height ? y + height : g_dd_height;
+    if (g_dd_open && g_writers > 0) {
+        g_exact = 1;
+        if (x0 < x1 && y0 < y1) {
+            g_count.cursor_new += (unsigned)screen_put(x0, y0, pixels + (size_t)(y0 - y) * (size_t)pitch + (x0 - x),
+                                                       pitch, x1 - x0, y1 - y0);
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+void ta_frame_front_wait(void)
+{
+    uint64_t start = ta_pres_us();
+
+    pthread_mutex_lock(&g_lock);
+    while (g_reading != NULL && g_reading == g_screen) {
+        pthread_cond_wait(&g_done, &g_lock);
+    }
+    g_count.cursor++;
+    g_count.cursor_wait_us += (unsigned)(ta_pres_us() - start);
+    pthread_mutex_unlock(&g_lock);
+}
+
+int ta_frame_front_free(void)
+{
+    int is_free;
+
+    pthread_mutex_lock(&g_lock);
+    is_free = g_reading == NULL || g_reading != g_screen;
+    pthread_mutex_unlock(&g_lock);
+    return is_free;
 }
 
 int host_frame_present(int flip)
 {
     int result = HOST_FRAME_OK;
+    int changed;
 
     pthread_mutex_lock(&g_lock);
     if (windowed_back_active()) {
         if (!g_dd_open) {
-            screen_show(g_windowed, g_windowed_width, g_windowed_height);
+            windowed_show();
         }
-    } else if (g_front == NULL || g_back == NULL) {
+    } else if (dd_frame(HOST_FRAME_BACK) == NULL || g_screen == NULL) {
         result = HOST_FRAME_FAILED;
     } else {
-        if (flip) {
-            unsigned char *t = g_front;
+        size_t size = (size_t)g_dd_width * (size_t)g_dd_height;
+        unsigned char *old = g_screen;
 
-            g_front = g_back;
-            g_back = t;
+        if (flip) {
+            /* The game draws on in the frame that was on the screen. */
+            wait_unread(old);
+            g_screen = g_back;
+            g_back = old;
+        } else if (g_spare != NULL && g_reading != g_spare) {
+            memcpy(g_spare, g_back, size);
+            g_screen = g_spare;
+            g_spare = old;
         } else {
-            memcpy(g_front, g_back, (size_t)pitch_of(g_dd_width) * (size_t)g_dd_height);
+            wait_unread(old);
+            memcpy(old, g_back, size);
         }
-        screen_show(g_front, g_dd_width, g_dd_height);
+        all_changed();
     }
+    changed = g_changed;
     pthread_mutex_unlock(&g_lock);
     if (result == HOST_FRAME_OK) {
-        atomic_fetch_add(&g_calls, 1);
-        ta_video_poke();
+        shown(changed);
     }
     return result;
 }
@@ -526,7 +827,7 @@ int host_frame_present_rect(int x, int y, int width, int height)
 {
     int x1 = x + width;
     int y1 = y + height;
-    int row;
+    int changed;
 
     pthread_mutex_lock(&g_lock);
     if (g_windowed == NULL) {
@@ -550,16 +851,12 @@ int host_frame_present_rect(int x, int y, int width, int height)
         && g_screen_height == g_windowed_height && x < x1 && y < y1) {
         int pitch = pitch_of(g_windowed_width);
 
-        for (row = y; row < y1; row++) {
-            row_show(row, x, g_windowed + (size_t)row * (size_t)pitch + x, x1 - x);
-        }
-#ifndef ESP_PLATFORM
-        g_changed = 1;
-#endif
+        wait_unread(g_screen);
+        (void)screen_put(x, y, g_windowed + (size_t)y * (size_t)pitch + x, pitch, x1 - x, y1 - y);
     }
+    changed = g_changed;
     pthread_mutex_unlock(&g_lock);
-    atomic_fetch_add(&g_calls, 1);
-    ta_video_poke();
+    shown(changed);
     return HOST_FRAME_OK;
 }
 
@@ -571,7 +868,7 @@ int host_frame_is_lost(void)
 
 int host_frame_restore(void)
 {
-    return g_front != NULL && g_back != NULL;
+    return g_dd_open && g_back != NULL;
 }
 
 int host_frame_fill(int which, unsigned int colour)
@@ -584,21 +881,21 @@ int host_frame_fill(int which, unsigned int colour)
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
-    memset(pixels, (int)(colour & 0xff), (size_t)pitch_of(g_dd_width) * (size_t)g_dd_height);
+    wait_unread(pixels);
+    memset(pixels, (int)(colour & 0xff), (size_t)g_dd_width * (size_t)g_dd_height);
     if (which == HOST_FRAME_FRONT) {
-        screen_show(g_front, g_dd_width, g_dd_height);
+        all_changed();
     }
     pthread_mutex_unlock(&g_lock);
     if (which == HOST_FRAME_FRONT) {
-        atomic_fetch_add(&g_calls, 1);
-        ta_video_poke();
+        shown(1);
     }
     return 1;
 }
 
 int host_frame_pixel_format(struct host_pixel_format *format)
 {
-    if (g_front == NULL) {
+    if (!g_dd_open) {
         return 0;
     }
     /* A palette frame has no colour masks. */
@@ -688,7 +985,8 @@ int host_frame_text(int which, void *font, int x, int y, const char *text, int l
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
-    pitch = pitch_of(g_dd_width);
+    wait_unread(pixels);
+    pitch = g_dd_width;
     index = nearest_index(rgb);
     for (i = 0; i < length; i++) {
         unsigned c = (unsigned char)text[i];
@@ -710,7 +1008,7 @@ int host_frame_text(int which, void *font, int x, int y, const char *text, int l
         }
     }
     if (which == HOST_FRAME_FRONT) {
-        screen_show(g_front, g_dd_width, g_dd_height);
+        all_changed();
     }
     pthread_mutex_unlock(&g_lock);
     if (which == HOST_FRAME_FRONT) {
@@ -721,27 +1019,27 @@ int host_frame_text(int which, void *font, int x, int y, const char *text, int l
 
 int host_frame_read(unsigned char *pixels, int pitch, unsigned char *palette)
 {
+    const unsigned char *screen;
     const unsigned char *p;
+    const uint32_t *colours;
+    int width, height, row;
     int ok;
-    int row;
 
+    ta_frames_screen_lock(&screen, &width, &height, &colours, 0);
     pthread_mutex_lock(&g_lock);
-    ok = g_screen != NULL && (g_dd_open || g_windowed != NULL);
-    if (ok) {
-        for (row = 0; row < g_screen_height; row++) {
-            memcpy(pixels + (size_t)row * (size_t)pitch, g_screen + (size_t)row * (size_t)g_screen_width,
-                   (size_t)g_screen_width);
-        }
-        p = active_palette();
-        if (p != NULL) {
-            memcpy(palette, p, 1024);
-        } else {
-            memset(palette, 0, 1024);
-            ok = 0;
-        }
+    ok = screen != NULL && (g_dd_open || g_windowed != NULL);
+    p = active_palette();
+    if (ok && p != NULL) {
+        memcpy(palette, p, 1024);
+    } else if (ok) {
+        memset(palette, 0, 1024);
     }
     pthread_mutex_unlock(&g_lock);
-    return ok;
+    for (row = 0; ok && row < height; row++) {
+        memcpy(pixels + (size_t)row * (size_t)pitch, screen + (size_t)row * (size_t)width, (size_t)width);
+    }
+    ta_frames_screen_unlock();
+    return ok && p != NULL;
 }
 
 /* ---- Palette ------------------------------------------------------------- */
@@ -754,7 +1052,7 @@ int host_palette_create(const unsigned char *entries)
     if (windowed_palette_active()) {
         memcpy(g_windowed_palette, entries, sizeof(g_windowed_palette));
         g_windowed_palette_set = 1;
-    } else if (g_dd_open && g_front != NULL) {
+    } else if (g_dd_open) {
         memcpy(g_dd_palette, entries, sizeof(g_dd_palette));
         g_dd_palette_set = 1;
     } else {
@@ -830,7 +1128,7 @@ int host_palette_apply(void)
     if (windowed_palette_active()) {
         ok = g_windowed_palette_set;
     } else {
-        ok = g_front != NULL && g_dd_palette_set;
+        ok = g_dd_open && g_dd_palette_set;
     }
     if (ok) {
         colours_rebuild();

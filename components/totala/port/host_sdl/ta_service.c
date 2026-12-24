@@ -230,19 +230,25 @@ static void script_load(const char *path)
 
 /* ---- Screenshots --------------------------------------------------------- */
 
-/* Writes the monitor picture as a binary PPM. Without `always`, only when it differs from the last file. */
+/* Rows that go to the file at once. */
+#define SHOT_ROWS 16
+
+/*
+ * Writes the monitor picture as a binary PPM. Without `always`, only when it
+ * differs from the last file. Takes 340 KB for a picture of 640x480 and gives
+ * it back: the badge's game needs it.
+ */
 static void shot_write(int always)
 {
-    static unsigned char *rgb;
-    static unsigned char *indexed;
-    static size_t capacity;
+    unsigned char *rgb = NULL;
+    unsigned char *indexed = NULL;
     const unsigned char *pixels;
     const uint32_t *colours;
     uint32_t table[256];
     char name[480];
     char temp[490];
     uint64_t hash = 1469598103934665603ull;
-    size_t count, i;
+    size_t count, piece, i, k;
     int width, height;
     FILE *f;
 
@@ -255,16 +261,12 @@ static void shot_write(int always)
         ta_frames_screen_unlock();
         return;
     }
-    if (count > capacity) {
-        free(rgb);
-        free(indexed);
-        rgb = malloc(count * 3);
-        indexed = malloc(count);
-        capacity = rgb != NULL && indexed != NULL ? count : 0;
-    }
-    if (capacity == 0) {
+    piece = (size_t)width * SHOT_ROWS;
+    rgb = malloc(piece * 3);
+    indexed = malloc(count);
+    if (rgb == NULL || indexed == NULL) {
         ta_frames_screen_unlock();
-        return;
+        goto done;
     }
     memcpy(indexed, pixels, count);
     memcpy(table, colours, sizeof(table));
@@ -273,25 +275,31 @@ static void shot_write(int always)
     for (i = 0; i < count; i++) {
         uint32_t c = table[indexed[i]];
 
-        rgb[i * 3] = (unsigned char)(c >> 16);
-        rgb[i * 3 + 1] = (unsigned char)(c >> 8);
-        rgb[i * 3 + 2] = (unsigned char)c;
-    }
-    for (i = 0; i < count * 3; i++) {
-        hash = (hash ^ rgb[i]) * 1099511628211ull;
+        hash = (hash ^ (c >> 16 & 0xff)) * 1099511628211ull;
+        hash = (hash ^ (c >> 8 & 0xff)) * 1099511628211ull;
+        hash = (hash ^ (c & 0xff)) * 1099511628211ull;
     }
     if (!always && g_shot_any && hash == g_shot_hash && width == g_shot_width && height == g_shot_height) {
-        return;
+        goto done;
     }
     snprintf(name, sizeof(name), "%s/shot_%07u.ppm", g_shot_dir, ta_pres_ms());
     snprintf(temp, sizeof(temp), "%s.part", name);
     f = fopen(temp, "wb");
     if (f == NULL) {
         ta_log("pres: screenshot %s: %s", temp, strerror(errno));
-        return;
+        goto done;
     }
     fprintf(f, "P6\n%d %d\n255\n", width, height);
-    fwrite(rgb, 3, count, f);
+    for (i = 0; i < count; i += k) {
+        for (k = 0; k < piece && i + k < count; k++) {
+            uint32_t c = table[indexed[i + k]];
+
+            rgb[k * 3] = (unsigned char)(c >> 16);
+            rgb[k * 3 + 1] = (unsigned char)(c >> 8);
+            rgb[k * 3 + 2] = (unsigned char)c;
+        }
+        fwrite(rgb, 3, k, f);
+    }
     fclose(f);
     /* The name appears only when the file is whole. */
     rename(temp, name);
@@ -299,6 +307,9 @@ static void shot_write(int always)
     g_shot_width = width;
     g_shot_height = height;
     g_shot_any = 1;
+done:
+    free(rgb);
+    free(indexed);
 }
 
 /* ---- The thread ---------------------------------------------------------- */
@@ -359,6 +370,7 @@ static void stats_log(unsigned period_ms)
     ta_log("pres: %.1f presents/s, %.1f frame calls/s, %u events, %u underruns, %d voices",
            (presents - last_presents) / seconds, (calls - last_calls) / seconds,
            delivered - last_delivered, mixer.underruns - last_underruns, mixer.active_voices);
+    ta_frames_log(seconds);
     if (ta_music_stats_get(&music) && music.track != 0) {
         ta_log("music: track %d%s, %u ms ready, %u gaps; a piece of 26 ms takes %u us, longest %u us", music.track,
                music.paused ? " (paused)" : "", music.buffered_ms, music.gaps, music.decode_us, music.longest_us);

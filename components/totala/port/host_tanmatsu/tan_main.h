@@ -64,6 +64,13 @@ void tan_mem_init(void);
 void tan_video_quiet(void);
 
 /*
+ * tan_bench.c, in builds with a log: times the ways to bring a picture to the
+ * panel and logs a line for each. Called with TA_BENCH=1 before the game
+ * starts. Returns after at most 20 s.
+ */
+void tan_bench(void);
+
+/*
  * tan_float.c: float loads and stores at addresses that are not a multiple
  * of 4. The test does some and logs whether the processor does them itself.
  * The count is of those that the trap handler did.
@@ -73,8 +80,9 @@ unsigned tan_float_fixed(void);
 
 /*
  * tan_profile.c, in builds with a log: samples where the calling thread is,
- * from a task on `core`, which must be the thread's own core. The second
- * call stops that and writes TAN_DIR/profile.bin. It does nothing when there
+ * from a task on `core`, which must be the thread's own core, and which task
+ * runs on TAN_HELPER_CORE, and where. The second call stops that and writes
+ * TAN_DIR/profile.bin. It does nothing when there
  * is no profile.
  */
 void tan_profile_start(int core);

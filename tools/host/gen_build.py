@@ -21,12 +21,15 @@ Environment: TA_TARGET, "pc" (default) or "badge".
 TA_BADGE, "1" gives the PC build the badge's memory sizes too (overlay.py).
 TA_HARNESS, "0" builds without the fork's test harness (src/harness), "1"
 with it. Default: 1 on the PC, 0 on the badge, where it does not fit.
+TA_NO_IRAM=1 leaves the functions of internal_code.txt in flash.
 TA_OPT, the badge's optimisation outside the folders in HOT (default -O2).
  TA_EXE, the original TotalA.exe 3.1c (default: the Steam
 install). The link step reads the places of assembly entry points from it.
 Nothing of it goes into the program.
 RISCV_GCC, the badge's C compiler (default: the newest under
 ~/.espressif/tools/riscv32-esp-elf). It links the object; clang compiles it.
+TA_CHECK_WALK, "1": a walk over the units that leaves one out ends the program
+(port/rt/ta_walk.h).
 TA_OUT, another build folder (then: ninja -C that folder).
 
 Run the generator again when a source file is added or removed, or when an
@@ -60,7 +63,7 @@ GAME_COMMON = (
     "-ffp-contract=off -fno-stack-protector -ffunction-sections -fdata-sections -nostdinc -nostdinc++ "
     f"-isystem {TA}/libcxx5/include -isystem {TA}/crt/include "
     f"-isystem {SRC}/lib/wasmloader -isystem {SRC}/third_party/wasmtime/include "
-    f"-I{SRC}/include -I{SRC}/link -I{SRC}/src -I{SRC}/lib/bitexact -I{SRC} -w")
+    f"-I{TA}/port/rt -I{SRC}/include -I{SRC}/link -I{SRC}/src -I{SRC}/lib/bitexact -I{SRC} -w")
 # -mrtd: __stdcall is the default calling convention, as with the fork's /Gz.
 GAME_CC = "-mno-sse -mrtd"
 # The fork compiles its bit-exact library for SSE2 and with the C convention.
@@ -68,7 +71,9 @@ BITEXACT_CC = "-msse2 -mfpmath=sse"
 # -fcheck-new: the game's pools answer 0 from operator new when they are full
 # (1,000 effects), and its code tests for that. Without the flag clang drops the
 # test and builds the object at address 0. A big battle fills the pool.
-CXX = f"-std=gnu++14 -fno-rtti -fno-exceptions -fno-sized-deallocation -fcheck-new -Xclang -fno-assume-sane-operator-new -include {TA}/port/rt/ta_prefix.h"
+# TA_NO_HARNESS: overlay.py leaves out the calls that record and replay a match.
+DEFINES = ("" if HARNESS else "-DTA_NO_HARNESS ") + ("-DTA_CHECK_WALK " if os.environ.get("TA_CHECK_WALK") == "1" else "")
+CXX = f"{DEFINES}-std=gnu++14 -fno-rtti -fno-exceptions -fno-sized-deallocation -fcheck-new -Xclang -fno-assume-sane-operator-new -include {TA}/port/rt/ta_prefix.h"
 NATIVE = (
     "-m32 -std=gnu11 -O2 -g -fno-pie -mstackrealign -Wall -Wextra -D_GNU_SOURCE -D_REENTRANT "
     f"-I{TA}/port -I{TA}/port/host_common -I{TA}/port/host_audio -I{TA}/port/host_sdl -I{TA}/crt/src "
@@ -84,6 +89,7 @@ RV_TARGET = "--target=riscv32-unknown-windows-msvc-elf"
 RV_CC = ("-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-strict-align -msmall-data-limit=0 -D_MSC_VER=1100 "
          "-fno-pic -fno-addrsig -mllvm -enable-global-merge=false")
 OPT = os.environ.get("TA_OPT", "-O2")
+INTERNAL = ROOT / "tools/host/internal_code.txt"
 HOT = ("src/graphics/", "src/movement/", "src/ai/", "src/map/", "src/weapons/", "src/units/", "src/scripts/",
        "src/orders/", "src/state/")
 
@@ -119,9 +125,10 @@ def routed_sources() -> set[str]:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    # The badge always gets the sizes for its memory (LOW_MEMORY_EDITS).
+    # The badge always gets the sizes for its memory (LOW_MEMORY_EDITS). With the
+    # harness it plays the matches of sim_test.sh, which need the full sizes.
     subprocess.check_call([sys.executable, "-I", str(ROOT / "tools/host/overlay.py"), str(SRC)],
-                          env=dict(os.environ, TA_BADGE="1") if BADGE else None)
+                          env=dict(os.environ, TA_BADGE="1") if BADGE and not HARNESS else None)
     sources = subprocess.check_output([str(ROOT / "tools/host/sources.sh")], text=True,
                                       env=dict(os.environ, TA_HARNESS="1" if HARNESS else "0")).split()
     routed = routed_sources()
@@ -166,7 +173,7 @@ def main() -> None:
          "  description = link $out", "",
          "rule badgelib",
          f"  command = $python {ROOT}/tools/host/elf_link.py library --objects $rsp --natives $natives --gcc $gcc "
-         "--out $out $in",
+         f"--out $out $in && llvm-objcopy @{OUT}/internal.objcopy $out",
          "  description = library $out", ""]
 
     game_objs = []
@@ -197,6 +204,8 @@ def main() -> None:
     own = sorted((TA / "port/rt/game").glob("*.cpp"))
     if not HARNESS:
         own += sorted((TA / "port/rt/game_badge").glob("*.cpp"))
+    elif BADGE:     # for tools/host/rvrun, which then plays the matches of sim_test.sh; not for a badge
+        own.append(TA / "port/rt/game_badge/ta_novtable.cpp")
     for src in own:
         rt_game.append(f"rt/{src.stem}.o")
         n.append(f"build rt/{src.stem}.o: gamecxx {esc(src)}")
@@ -225,10 +234,15 @@ def main() -> None:
           "build link/ta_link_gen.o: gameas link/ta_link_gen.S",
           f"build game: phony {all_game}"]
     if BADGE:
+        # ESP-IDF puts sections named .iram1.* in internal RAM.
+        names = [] if os.environ.get("TA_NO_IRAM") else INTERNAL.read_text().splitlines()
+        text = "".join(f"--rename-section=.text.{x}=.iram1.{x}\n" for x in names if x and x[0] != "#")
+        if not (OUT / "internal.objcopy").exists() or (OUT / "internal.objcopy").read_text() != text:
+            (OUT / "internal.objcopy").write_text(text)
         # The native objects are the PC's: they only say which names the
         # native side defines, and the interface is the same on both.
         n += [f"build libta_game.a: badgelib link/ta_link_gen.o {' '.join(bx_objs)} | link/objects.rsp natives.txt "
-              f"{ROOT}/tools/host/elf_link.py {ROOT}/tools/host/elfobj.py",
+              f"{ROOT}/tools/host/elf_link.py {ROOT}/tools/host/elfobj.py {OUT}/internal.objcopy",
               "  rsp = link/objects.rsp", "  natives = natives.txt", f"  gcc = {riscv_gcc()}",
               "default libta_game.a", ""]
     else:

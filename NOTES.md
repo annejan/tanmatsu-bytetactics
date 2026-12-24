@@ -421,8 +421,8 @@ the first log.
   internal RAM and the AXI DMA writes them to the panel. PSRAM traffic for a
   whole picture 0.9 MB, was 2.4 MB (arithmetic). Estimated 7 to 10 ms a
   picture, was about 23 ms in busy scenes (build 1's log). The picture's lock
-  is held longer: 7 to 10 ms, was 2 to 6. `TA_NO_STRIPS=1` in `ta.cfg` brings
-  the old way back. Not the PPA: two passes and 2.1 MB a picture.
+  is held longer: 7 to 10 ms, was 2 to 6. (Since build 3 the strips are off;
+  `TA_STRIPS=1` in `ta.cfg` turns them on.) Not the PPA: two passes and 2.1 MB a picture.
 - **Profiler in debug builds** (`tan_profile.c`): `/sd/totala/profile.bin` at a
   normal end, read by `tools/host/profile_report.py` with the ELF file of that
   build. Its buffer was halved to 128 KB in the integration, for the heap in a
@@ -529,6 +529,154 @@ played with 0 gaps; nobody has listened to it.
   `memcpy` in `FlipScreen` 8.3%, `memcpy` in `screen_show` more. The picture is
   gone through three times only to hand it over: the first thing to remove.
 - PSRAM free in the battle 4.6 to 4.9 MB (build 1: 7.1). The block takes 1 MB
-  more, music about 0.2 MB, the profiler 256 KB; the rest is not explained.
+  more, music about 0.2 MB, the profiler 128 KB. The rest was the screenshots:
+  after the first one `TA_SHOT_DIR` kept 1.2 MB. Arithmetic from the logs; the
+  human's session with the same build and no screenshots had 5.8 MB free.
 - Human's second session with build 1 (785 s, "game felt good"): from 28
   pictures/s to 17 as the match grew, least free PSRAM 6,665 KB.
+
+### A big battle with build 2 (2026-12-24, `log10.txt`, `p10.bin`)
+
+Every unit type of both sides on Canal Crossing (`+ARM* 0`, `+COR* 1`), up to
+272 units, no music. Exit code 0, least free PSRAM 1,409 KB, internal RAM least
+free 281 KB.
+
+- **1.1 pictures/s**, 190 ms for one step of the simulation (392 steps in 77 s,
+  480 in 88 s). The game does at most 5 steps for a picture, so it also ran at
+  about a sixth of its speed.
+- 63% of the samples are the rotation of the models' points
+  (`TransformPieces()` down to `bx_RotatePoint2D()`): doubles, in software.
+- The picture path is a small part there. With few units it is the largest.
+
+## Build 3 (2026-12-24), not run on a badge yet
+
+`application.bin` 2,409,360 bytes of 3,276,800, SHA-256 `c0246ec8...`; copies in
+`host/build/fb/b6.bin` and `b6.elf`. (`b5.bin`, `986c2c9c...`, is from before the
+review: see "After the review of build 3".) Everything below was measured on the PC, unless it says otherwise.
+
+### Decisions
+
+- **The game hands a picture over with one copy** (`ta_frames.c`). There are
+  three frames: `FlipScreen()` writes the back frame and `ta_frame_show()` swaps
+  pointers. The scan-out keeps the frame that it reads, and the game does not
+  wait for it. The compare ends at the first and the last row that differ. The
+  last copy stays, because the game relies on the old contents of its surface.
+- **The scan-out reads that frame directly.** Its own copy in PSRAM (4 to 7 ms
+  a picture on the badge, 300 KB) was there to free the game's lock early, and
+  the game does not need that any more. The copy is still used for the windowed
+  frame, and its memory goes back when the full-screen display draws again.
+  `TA_COPY=1` brings it back for all, `TA_STRIPS=1` the strips.
+  `TA_NO_STRIPS` does nothing now.
+- **Points of a model piece are rotated in one loop, with integers**
+  (`ta_turn_points()` in `port/rt/ta_fast.h`). The same results bit for bit: when
+  the integers are too near to a rounding edge, the original code decides.
+  Other rotations, the angle of a vector, the square root, the 80-bit division and
+  the arc cosine have integer versions too. `tools/host/maths_test.sh` compares
+  them with the originals.
+- **Walks over the units skip empty slots** (`port/rt/ta_walk.h`). The pool has
+  1,601 slots of 280 bytes, more than the L2 cache.
+- **The radar is recorded only in the last step before a picture.** Checked with a
+  build that records it in one of four steps: the simulation, the sounds and the
+  interface calls of the five matches stay the same, only the radar events are
+  fewer.
+- **139 functions of the game and the drawing loops are in internal RAM**
+  (`tools/host/internal_code.txt`, plus `ta_turn_piece`). `TA_NO_IRAM=1` for
+  `gen_build.py` leaves the game's functions in flash.
+- **A screenshot gives its memory back**, and takes 340 KB in place of 1.2 MB.
+- `components/esp_driver_ppa` is Espressif's driver with a colour table for 8-bit
+  pictures, from tanmatsu-redalert (Apache-2.0). Only the benchmark uses it.
+
+### Memory against build 2
+
+| | build 2 | build 3 |
+|---|---|---|
+| static internal RAM | 127,464 bytes | 186,464 bytes |
+| taken while running, internal RAM | strips 31 KB | |
+| static PSRAM | 175,360 bytes | 184,452 bytes |
+| profiler, PSRAM | 128 KB | 192 KB |
+| the scan-out's copy, PSRAM | 300 KB | |
+
+By that sum about 229 KB of internal RAM is free in a match without music and
+about 193 KB with it.
+
+### Measured
+
+- The big battle above in `rvrun` with its cache model, the badge's own library,
+  one step of the simulation with its share of the pictures:
+
+  | | instructions | cycles waited | at 360 MHz |
+  |---|---|---|---|
+  | build 2 | 52.5 million | 17.4 million | 194 ms (the badge: 190 ms) |
+  | build 3 | 5.6 million | 6.3 million | 33 ms |
+
+  The model fits the badge for build 2, but it leaves out the second core and
+  most of the native side, and two runs do not have the same units (build 3: 245
+  falling to 165 in the counted part). An earlier run with 236 to 215 units: 31 ms.
+- `rvrun`, test mode, 600 ticks with 100 and with 20 units a side: trace, sound,
+  events and ui files of the libraries of build 2 and 3 are equal.
+- `sim_test.sh`: SIMULATION SAME (5 matches). `maths_test.sh`: SAME, 20 million
+  rounds. The tests of render, host_common, host_sdl, host_tanmatsu and host_audio
+  pass. One check of host_sdl has a time limit (1,050 ms) and failed once, with
+  1,078 ms, while all tests ran at the same time.
+- With the badge's sizes and 16,496 KB of heap, all exit 0: the scripts `b`, `w`
+  and `y` (least free heap 5.7 MB), and three waves of every unit type in 80 s:
+
+  | map | most units in the log | least heap free |
+  |---|---|---|
+  | Canal Crossing | 305 | 1,349 KB |
+  | Sail Away | 247 | 1,087 KB |
+  | Metal Gridlock | 247 | 2,197 KB |
+  | Brain Coral | 332 | 2,262 KB |
+
+  Also a save with 246 units and its load: 239 KB free at the least while saving,
+  and one allocation of 669 KB failed there, but the save was whole (see below why).
+  `TA_CHECK_WALK=1` found no unit that a
+  walk left out.
+
+### After the review of build 3
+
+- **A change of the picture's size could cost 300 to 375 KB for the rest of the
+  run.** `SetFullScreen()` closes the display, wakes the scan-out and sets the display
+  up again. A scan-out between those calls took its copy in PSRAM and kept it. It
+  concerned matches at 800x480 only, and the picture stayed right. Now there is no
+  copy while no display is set up, and a copy that is not needed any more is
+  given back. `test_video.c` makes the same calls in the same order: it failed
+  before the change and passes after it.
+- **The failed allocation in the big save is harmless.** It is the buffer with
+  which `AccountBank::SaveAccount()` packs a part of the saved game (seen in gdb). The
+  game turns its out-of-memory handler off there, and writes that part unpacked.
+- Two functions of the badge app differ from the build before the review:
+  `scan_main` and `ta_frames_screen_spare`. The game's library is the same. Run again
+  after the change, all good: the test suites, `sim_test.sh`, `maths_test.sh`,
+  RELEASE=1, `b` and `w` in `rvrun`, and with the badge's heap `b`, `w`, `y`, the
+  big save and the waves on Canal Crossing. Not run again: the other three maps,
+  and the big battle in `rvrun`.
+
+### To measure on the badge
+
+1. `TA_BENCH=1` in `ta.cfg`, once: 26 `bench:` lines before the game starts (at
+   most 20 s), for each part of the way to the panel, alone and with core 0 busy in
+   PSRAM. Look for `WRONG PICTURE`, `not done` and `left out`. If a case hangs,
+   start again without it.
+2. The same skirmish script with nothing set, with `TA_COPY=1` and with
+   `TA_STRIPS=1`. Compare `pres: panel` and `pres: panel parts` (copy, convert,
+   DMA, flip).
+3. The big battle (`army5.txt`). The new line `time:` says every 10 s how many ms
+   went to units, weapons, players, effects, map, things and hand-over, and how
+   many steps and pictures there were.
+4. `pres: game`: `wait` should be near 0, `compare` small in a battle.
+5. `profile.bin` now has core 1 too, by task (`profile_report.py`).
+6. `mem` and `alive`: at least 120 KB of internal RAM should stay free.
+
+Look at the radar in a slow battle: it is recorded less often there.
+
+### Open
+
+- Nothing of build 3 has run on a badge. Why a whole picture takes 20 to 28 ms is
+  still not known; the benchmark is there to answer that.
+- By the model a battle of 230 units still needs about 33 ms a step, and the
+  game wants 30 steps a second. Largest parts left: the rotations, `memcpy`,
+  waits for PSRAM in the scripts (`CobScript`), `RestorePieceVertices()`. Many
+  models are posed again for each question about a piece (`GetSweetSpot()`).
+- `host/build/fb/play.cfg` and `auto2.cfg` still set `TA_NO_STRIPS=1`, which does
+  nothing now.

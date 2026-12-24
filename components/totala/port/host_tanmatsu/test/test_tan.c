@@ -106,6 +106,37 @@ static void test_strips(int width)
     free(picture);
 }
 
+/* The 8-bit turn of tan_bench.c, coloured afterwards, against tan_convert_inline(). */
+static void test_turn(void)
+{
+    enum { WIDTH = 800, HEIGHT = TAN_PANEL_WIDTH };
+    struct tan_place p;
+    static uint16_t colours[256];
+    uint8_t *picture = aligned_alloc(128, WIDTH * HEIGHT);
+    uint8_t *turned = aligned_alloc(128, WIDTH * HEIGHT);
+    uint16_t *want = malloc(WIDTH * HEIGHT * 2);
+    int i, bad = 0;
+
+    tan_place_for(&p, WIDTH, HEIGHT);
+    for (i = 0; i < 256; i++) {
+        colours[i] = (uint16_t)(i * 251);
+    }
+    for (i = 0; i < WIDTH * HEIGHT; i++) {
+        picture[i] = (uint8_t)rand();
+    }
+    for (i = 0; i < WIDTH; i += 4) {
+        tan_turn_four_inline(turned + (size_t)i * HEIGHT, picture, WIDTH, i);
+    }
+    tan_convert_inline(want, picture, &p, colours, 0, 0, WIDTH, HEIGHT);
+    for (i = 0; i < WIDTH * HEIGHT; i++) {
+        bad += colours[turned[i]] != want[i];
+    }
+    check(bad == 0, "the 8-bit picture turned");
+    free(picture);
+    free(turned);
+    free(want);
+}
+
 static void test_any(int width, int height)
 {
     struct tan_place p;
@@ -221,6 +252,7 @@ int main(void)
     test_convert(800, 480);
     test_strips(640);
     test_strips(800);
+    test_turn();
     test_any(800, 600);
     test_any(1024, 768);
     test_any(641, 479);

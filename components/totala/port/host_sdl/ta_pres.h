@@ -79,9 +79,11 @@ unsigned ta_ev_delivered(void);
 
 /*
  * The picture on the monitor: 8-bit pixels (rows `width` bytes apart) and
- * 256 colours as 0xAARRGGBB. Valid between lock and unlock. *pixels is NULL
- * while no display is set up. With `scan` set the caller is the scan-out and
- * the lock clears the "changed" flag.
+ * 256 colours as 0xAARRGGBB. Valid and unchanged between lock and unlock,
+ * which are calls of the same thread. *pixels is NULL while no display is set
+ * up. With `scan` set the caller is the scan-out and the lock clears the
+ * "changed" flag. There is one reader at a time. The game can present new
+ * pictures meanwhile: it waits only to change this one.
  */
 void ta_frames_screen_lock(const unsigned char **pixels, int *width, int *height, const uint32_t **colours, int scan);
 void ta_frames_screen_unlock(void);
@@ -92,6 +94,11 @@ void ta_frames_screen_unlock(void);
  * lock and unlock.
  */
 void ta_frames_changed_part(int *x0, int *y0, int *x1, int *y1);
+/*
+ * Between lock and unlock: 1 when the game does not wait for the unlock to
+ * draw. Its next whole picture goes to another frame, or no display is set up.
+ */
+int ta_frames_screen_spare(void);
 #endif
 /* Size of that picture, or 0 by 0. */
 void ta_frames_screen_size(int *width, int *height);
@@ -106,6 +113,32 @@ void ta_frames_count_present(void);
 /* Totals since the start: pictures on the real screen, and calls that changed the monitor picture. */
 unsigned ta_frames_presents(void);
 unsigned ta_frames_calls(void);
+/* One line in the log about the calls below since the last time, `seconds` ago. */
+void ta_frames_log(double seconds);
+
+/*
+ * Calls of the game's code, beside interfaces/host.h: tools/host/overlay.py
+ * puts them in FlipScreen() and in the cursor thread. The caller holds the
+ * game's own lock (g_gfxBlitLockHeld), except for ta_frame_front_wait().
+ */
+struct host_frame;
+/*
+ * The frame for the next whole picture, with old pixels in it. The caller
+ * writes every pixel and calls ta_frame_show(). It is the back frame: what
+ * host_frame_lock(HOST_FRAME_BACK) gave before is lost.
+ */
+int ta_frame_next(struct host_frame *frame);
+void ta_frame_show(void);
+/*
+ * Copies a rectangle into the locked front frame and notes what it changed.
+ * When all writes between lock and unlock are made like this, the scan-out
+ * takes only that part.
+ */
+void ta_frame_front_put(const unsigned char *pixels, int pitch, int width, int height, int x, int y);
+/* Waits while the picture on the monitor is being read: before the game's lock, so that the game goes on. */
+void ta_frame_front_wait(void);
+/* 1 when nobody reads the picture on the monitor, so that its lock does not wait. */
+int ta_frame_front_free(void);
 
 /* ---- Provided by the platform files (sdl_video.c) ----------------------- */
 

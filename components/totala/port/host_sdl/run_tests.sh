@@ -52,6 +52,11 @@ $cc -c "$here/test/stand_ins.c" -o "$out/stand_ins.o" || exit 1
 $cc -o "$out/test_pres" "$here/test/test_pres.c" "$out/stand_ins.o" $objects $sdl -lpthread -lm || exit 1
 $cc -o "$out/test_sdl" "$here/test/test_sdl.c" "$out/stand_ins.o" $objects $sdl -lpthread -lm || exit 1
 
+# ta_frames.c as the badge has it, with four threads. The thread checker has no 32-bit version.
+frames="-std=gnu11 -O2 -g -Wall -Wextra -Werror -D_GNU_SOURCE -DESP_PLATFORM $here/test/test_frames.c $here/ta_frames.c -lpthread"
+gcc -fsanitize=thread -o "$out/test_frames_thread" $frames || exit 1
+gcc -fsanitize=address,undefined -o "$out/test_frames_address" $frames || exit 1
+
 run() {
     # run <name> <longest time in ms> <command...>
     name=$1
@@ -74,6 +79,8 @@ run() {
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 unset TA_SCALE TA_FULLSCREEN TA_GRAB TA_KEEP_FOCUS TA_NO_DIALOG TA_SCRIPT TA_SHOT_DIR TA_SHOT_EVERY_MS TA_EXIT_AFTER_MS TA_STATS_EVERY_MS
 
+run frames_thread 60000 "$out/test_frames_thread"
+run frames_address 60000 "$out/test_frames_address"
 run test_mixer 60000 "$out/test_mixer"
 run test_pres_main 20000 timeout 60 "$out/test_pres" main "$out/run-main"
 run test_sdl 20000 timeout 60 "$out/test_sdl" "$out"
