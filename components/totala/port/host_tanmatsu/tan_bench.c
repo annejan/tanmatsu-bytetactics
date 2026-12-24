@@ -100,6 +100,7 @@ static SemaphoreHandle_t g_free;        /* strips that nobody reads */
 static SemaphoreHandle_t g_done;
 static atomic_int g_traffic_on, g_traffic_end;
 static atomic_uint g_traffic_pieces;
+static int g_real;              /* the scan-out's own way is there (tan_ppa.c) */
 static int g_stuck;             /* the DMA or the PPA did not answer: its memory cannot be used again */
 
 /* ---- The other core ------------------------------------------------------ */
@@ -218,8 +219,14 @@ static IRAM_ATTR __attribute__((noinline)) void turn_columns(uint8_t *out, const
     int i;
 
     for (i = 0; i < columns; i += 4) {
-        tan_turn_four_inline(out + (size_t)i * HEIGHT, picture, WIDTH, x + i);
+        tan_turn_four_inline(out + (size_t)i * HEIGHT, picture, WIDTH, x + i, 0, HEIGHT);
     }
+}
+
+static IRAM_ATTR __attribute__((noinline)) void strip_fill(uint16_t *strip, const uint8_t *picture, int stride,
+                                                           const uint16_t *colours, int x)
+{
+    tan_strip_inline(strip, picture, stride, colours, x);
 }
 
 /* ---- The cases ----------------------------------------------------------- */
@@ -231,15 +238,35 @@ static int run_nothing(int arg)
     return 1;
 }
 
+/* The calls that the scan-out makes for a whole picture. */
+static int run_real(int arg)
+{
+    struct tan_ppa_times times;
+    enum tan_ppa_result result;
+
+    (void)arg;
+    if (!g_real) {
+        return 0;
+    }
+    tan_ppa_colours(g_table);
+    tan_ppa_draw(g_back, g_picture, &g_place, 0, 0, WIDTH, HEIGHT);
+    result = tan_ppa_wait(&times);
+    g_real = result == TAN_PPA_DONE;
+    if (result == TAN_PPA_SILENT) {
+        g_stuck = 1;
+    }
+    return g_real;
+}
+
 static int run_convert(int internal)
 {
     int x;
 
     for (x = 0; x < WIDTH; x += TAN_STRIP) {
         if (internal) {
-            tan_strip_fill(g_strip[0], (const uint8_t *)g_strip[1], SMALL_WIDTH, g_colours, x % SMALL_WIDTH);
+            strip_fill(g_strip[0], (const uint8_t *)g_strip[1], SMALL_WIDTH, g_colours, x % SMALL_WIDTH);
         } else {
-            tan_strip_fill(g_strip[0], g_picture, WIDTH, g_colours, x);
+            strip_fill(g_strip[0], g_picture, WIDTH, g_colours, x);
         }
     }
     return 1;
@@ -305,7 +332,7 @@ static int strips(int arg, int fill)
             return 0;
         }
         for (i = 0; fill && i < now; i += TAN_STRIP) {
-            tan_strip_fill(g_strip[next] + (size_t)i * HEIGHT, g_picture, WIDTH, g_colours, x + i);
+            strip_fill(g_strip[next] + (size_t)i * HEIGHT, g_picture, WIDTH, g_colours, x + i);
         }
         if (esp_async_memcpy(dma, panel_row(x), g_strip[next], (size_t)now * HEIGHT * 2, dma_done, NULL) != ESP_OK) {
             xSemaphoreGive(g_free);
@@ -444,6 +471,7 @@ static int run_turn_and_colour(int columns)
 /* In order of interest: the last ones are left out when the time is up. */
 static const struct test g_tests[] = {
     { "nothing (20 ms)", run_nothing, 0, NULL, 0 },
+    { "the game's way (tan_ppa.c, strips of 32)", run_real, 0, NULL, 1 },
     { "convert, PSRAM to internal", run_convert, 0, before_convert, 0 },
     { "convert, internal to internal", run_convert, 1, before_convert, 0 },
     { "convert, PSRAM to the panel, 4 columns", run_direct, 0, NULL, 1 },
@@ -644,6 +672,8 @@ static void engines_open(void)
         g_turn = NULL;
     }
     ppa_blend_set_l8_clut(g_table);
+    /* Its table has the same colours, so it does not matter whose the PPA has. */
+    g_real = tan_ppa_open();
 }
 
 static void engines_close(void)
@@ -663,6 +693,7 @@ static void engines_close(void)
     if (g_turn != NULL) {
         ppa_unregister_client(g_turn);
     }
+    tan_ppa_close();
     ppa_blend_set_l8_clut(NULL);
 }
 
@@ -685,7 +716,7 @@ static void bench_main(void *caller)
         g_first = first;
         g_back = second;
         tan_place_for(&g_place, WIDTH, HEIGHT);
-        /* Here and not in the caller: the DMA's interrupt is then on this core, as in the game. */
+        /* Here and not in the caller: the interrupt of the strips' DMA is then on this core. The PPA's is on the other one. */
         engines_open();
         if (xTaskCreatePinnedToCore(traffic_main, "ta-traffic", 2560, NULL, 1, NULL, TAN_GAME_CORE) == pdPASS) {
             ta_log("bench: a picture of %dx%d; median and most of %d runs or fewer", WIDTH, HEIGHT, MOST_RUNS);

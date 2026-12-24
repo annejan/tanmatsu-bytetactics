@@ -4,6 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/*
+ * tanmatsu-ta: a copy of ESP-IDF v6.0.2's ppa_core.c with one repair, in
+ * ppa_transaction_done_cb(): a job from the other core could get lost.
+ */
+
 #include <stdlib.h>
 #include <string.h>
 #include <sys/queue.h>
@@ -477,7 +482,7 @@ err:
 bool ppa_transaction_done_cb(dma2d_channel_handle_t dma2d_chan, dma2d_event_data_t *event_data, void *user_data)
 {
     bool need_yield = false;
-    BaseType_t HPTaskAwoken;
+    BaseType_t HPTaskAwoken = pdFALSE;
     ppa_trans_t *trans_elm = (ppa_trans_t *)user_data;
     ppa_client_t *client = trans_elm->client;
     ppa_dma2d_trans_on_picked_config_t *trans_on_picked_desc = (ppa_dma2d_trans_on_picked_config_t *)trans_elm->trans_desc->user_config;
@@ -491,6 +496,13 @@ bool ppa_transaction_done_cb(dma2d_channel_handle_t dma2d_chan, dma2d_event_data
     // Remove this transaction from transaction queue
     STAILQ_REMOVE(&engine_base->trans_stailq, trans_elm, ppa_trans_s, entry);
     next_start_trans = STAILQ_FIRST(&engine_base->trans_stailq);
+    // tanmatsu-ta: release the engine semaphore before anyone can add a transaction to the empty queue. ESP-IDF does it
+    // further down. In between, ppa_do_operation() on the other core could add one and not get the semaphore, and then
+    // nobody started that transaction.
+    if (!next_start_trans) {
+        xSemaphoreGiveFromISR(engine_base->sem, &HPTaskAwoken);
+        need_yield |= (HPTaskAwoken == pdTRUE);
+    }
     portEXIT_CRITICAL_ISR(&engine_base->spinlock);
 
     portENTER_CRITICAL_ISR(&client->spinlock);
@@ -504,12 +516,10 @@ bool ppa_transaction_done_cb(dma2d_channel_handle_t dma2d_chan, dma2d_event_data
     client->trans_cnt--;
     portEXIT_CRITICAL_ISR(&client->spinlock);
 
-    // If there is next trans in PPA engine queue, send it to DMA queue; otherwise, release the engine semaphore
+    // If there is next trans in PPA engine queue, send it to DMA queue; otherwise, the engine semaphore is released already
     if (next_start_trans) {
         ppa_dma2d_enqueue(next_start_trans);
     } else {
-        xSemaphoreGiveFromISR(engine_base->sem, &HPTaskAwoken);
-        need_yield |= (HPTaskAwoken == pdTRUE);
 #if CONFIG_PM_ENABLE
         esp_err_t pm_lock_ret = esp_pm_lock_release(engine_base->pm_lock);
         assert(pm_lock_ret == ESP_OK);

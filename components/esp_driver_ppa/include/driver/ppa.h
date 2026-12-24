@@ -268,8 +268,10 @@ esp_err_t ppa_do_blend(ppa_client_handle_t ppa_client, const ppa_blend_oper_conf
  * The driver does not offer the blending engine's L8 colour mode yet. While a
  * table is set, a blend input (in_bg or in_fg) given as PPA_BLEND_COLOR_MODE_A8
  * is read as L8 instead: each byte selects an ARGB8888 entry of the table.
- * The table is loaded into the PPA at the start of each blend, so it must stay
- * valid until ppa_do_blend() is done with it.
+ * The table is loaded into the PPA at the start of the first blend after this
+ * call, and again if the PPA has lost it. So it must stay valid and unchanged
+ * while blends use it. After a change of its entries, and while no blend is
+ * pending, call this again (tanmatsu-ta).
  *
  * @param clut 256 ARGB8888 entries, or NULL to go back to A8
  */

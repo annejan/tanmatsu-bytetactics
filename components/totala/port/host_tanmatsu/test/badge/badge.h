@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* The few names of ESP-IDF, the BSP and pax that tan_video.c and tan_bench.c use, for test_video.c on the PC. */
+/* The few names of ESP-IDF, the BSP and pax that tan_video.c, tan_ppa.c and tan_bench.c use, for test_video.c on the PC. */
 #ifndef TEST_BADGE_H
 #define TEST_BADGE_H
 

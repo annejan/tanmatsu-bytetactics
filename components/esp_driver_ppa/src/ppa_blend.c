@@ -8,6 +8,7 @@
 /*
  * tanmatsu-descent: a copy of ESP-IDF v6.0.2's ppa_blend.c with L8 input
  * through a colour look-up table (ppa_blend_set_l8_clut(), driver/ppa.h).
+ * tanmatsu-ta: the table is loaded once after it is set, not at each blend.
  */
 
 #include "esp_check.h"
@@ -23,10 +24,29 @@ static const char *TAG = "ppa_blend";
 
 // L8 inputs (ppa_blend_set_l8_clut()): the table, or NULL
 static const uint32_t *volatile s_l8_clut;
+// The PPA does not have this table yet
+static volatile bool s_l8_clut_new;
 
 void ppa_blend_set_l8_clut(const uint32_t *clut)
 {
     s_l8_clut = clut;
+    s_l8_clut_new = true;
+}
+
+// Whether the PPA still has the table for both inputs, by a few entries. Its
+// memory has a reset of its own, so the engine's reset before each blend
+// should leave it alone, but ESP-IDF's register headers do not say so.
+static bool l8_clut_present(ppa_dev_t *dev, const uint32_t *clut)
+{
+    const volatile uint32_t *bg = (const volatile uint32_t *)((uint32_t)dev + PPA_LL_BLEND0_CLUT_MEM_ADDR_OFFSET);
+    const volatile uint32_t *fg = (const volatile uint32_t *)((uint32_t)dev + PPA_LL_BLEND1_CLUT_MEM_ADDR_OFFSET);
+
+    for (uint32_t i = 0; i < 256; i += 85) {
+        if (bg[i] != clut[i] || fg[i] != clut[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The blending engine's rx colour mode value for L8 (ppa_ll.h has it
@@ -154,17 +174,12 @@ bool ppa_blend_transaction_on_picked(uint32_t num_chans, const dma2d_trans_chann
     if (bg_l8 || fg_l8) {
         ppa_ll_blend_enable_clut_mem(platform->hal.dev);
         ppa_ll_configure_clut_access_mode(platform->hal.dev, false);
-        if (bg_l8) {
+        if (s_l8_clut_new || !l8_clut_present(platform->hal.dev, l8_clut)) {
+            s_l8_clut_new = false;
             ppa_ll_blend_reset_rx_bg_clut_mem(platform->hal.dev);
-        }
-        if (fg_l8) {
             ppa_ll_blend_reset_rx_fg_clut_mem(platform->hal.dev);
-        }
-        for (uint32_t i = 0; i < 256; i++) {
-            if (bg_l8) {
+            for (uint32_t i = 0; i < 256; i++) {
                 ppa_ll_blend_wr_rx_bg_clut_data_by_mem(platform->hal.dev, i, l8_clut[i]);
-            }
-            if (fg_l8) {
                 ppa_ll_blend_wr_rx_fg_clut_data_by_mem(platform->hal.dev, i, l8_clut[i]);
             }
         }

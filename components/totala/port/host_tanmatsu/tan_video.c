@@ -11,39 +11,37 @@
  * the game puts out its next picture while this one is still locked. Only its
  * windowed frame, and the thread that draws the cursor, wait for the lock.
  *
- * There are three ways. A whole picture took 20 to 28 ms on the badge with
- * either of the last two, and the parts of that time are not known yet: they
- * are in the log ("pres: panel parts"), and TA_BENCH=1 (tan_bench.c) times
- * each alone.
+ * There are three ways:
  *
- * - Direct, the default: the CPU colours and turns the changed part straight
- *   into the panel's memory. (Few rows are counted apart in the log.)
+ * - The PPA, the default for a picture as high as the panel is wide: the CPU
+ *   turns strips of it in internal RAM, and the PPA colours them into the
+ *   panel's memory (tan_ppa.c, with the measurements). The picture's lock is
+ *   free as soon as the CPU has turned the last strip.
+ * - Direct: the CPU colours and turns the changed part straight into the
+ *   panel's memory. For a change of few rows (counted apart in the log), for
+ *   pictures of other heights, without memory or a PPA, and with TA_DIRECT=1.
+ *   A whole picture took 17 to 20 ms in a battle.
  * - A copy in PSRAM under the lock, and the CPU's way from there without it:
- *   for the windowed frame, where the game would wait, and with TA_COPY=1.
- *   The copy took 2 to 6 ms on the badge.
- * - Strips, with TA_STRIPS=1, for a picture as high as the panel is wide: the
- *   CPU colours and turns 16 columns into a buffer in internal RAM, and the
- *   DMA puts that in the panel's memory while the CPU does the next 16. That
- *   reads 375 KB and writes 750 KB. It was not faster than the copy on the
- *   badge.
+ *   in place of the direct way for the windowed frame, where the game would
+ *   wait, and with TA_COPY=1. The copy took 2 to 6 ms on the badge.
  *
- * The PPA is in the benchmark only. It cannot turn 8-bit pixels, so it needs
- * two passes with a third picture in PSRAM between them (tanmatsu-redalert),
- * or the CPU turns the picture and the PPA colours it.
+ * The log has what the time went to ("pres: panel parts"). TA_BENCH=1
+ * (tan_bench.c) times each step alone.
  *
  * The flip: for a buffer of its own the driver writes the cache back for the
  * rows it is given (esp_cache_msync(), one call, with this core's interrupts
  * off) and notes the buffer. Its interrupt starts the next refresh with it.
- * Nothing is copied. After strips one row is enough.
+ * Nothing is copied. After the PPA's way one row is enough.
  *
- * The cache and the DMA: the CPU's writes to a panel buffer are written back
- * at the flip, and the DMA driver drops the cache lines before it writes. So
- * no line of a panel buffer is dirty when the DMA writes there.
+ * The cache and the PPA: what the CPU writes to a panel buffer is written back
+ * at the flip or, for the border, at once. So no line of a panel buffer is
+ * dirty when the PPA writes there, and each picture can go another way than
+ * the one before.
  *
  * Options, read once in ta_pres_init():
  *   TA_NO_DIALOG=1     host_message() writes the log only
- *   TA_STRIPS=1        strips by DMA in place of the direct way
- *   TA_COPY=1          the copy in place of the direct way, to compare them
+ *   TA_DIRECT=1        no PPA: the direct way
+ *   TA_COPY=1          no PPA: the copy, to compare them
  */
 #include "../../btm/interfaces/host.h"
 
@@ -59,14 +57,12 @@
 #include <string.h>
 
 #include "bsp/display.h"
-#include "esp_async_memcpy.h"
 #include "esp_attr.h"
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "pax_fonts.h"
 #include "pax_gfx.h"
@@ -79,12 +75,6 @@
 /* A little more than one refresh, for a panel without the refresh signal. */
 #define REFRESH_US 16800
 #define STATS_US 10000000
-/* Two strips: the CPU fills one while the DMA empties the other. */
-#define STRIPS 2
-/* The PSRAM's burst, as tanmatsu-shockolate uses it. */
-#define DMA_BURST 64
-/* A strip takes the DMA well under a millisecond. */
-#define DMA_TIMEOUT_MS 100
 /* The game's loop never sleeps. The idle task of its core needs time now and then, for the watchdog and to free ended tasks. */
 #define BREATHE_US 1000000
 
@@ -92,6 +82,7 @@ static int g_inited;
 static atomic_int g_down;
 static int g_no_dialog;
 static int g_always_copy;
+static int g_always_direct;
 static int g_window;            /* its address is the window's handle */
 static int g_window_open;
 static TaskHandle_t g_main;
@@ -125,11 +116,9 @@ static DRAM_ATTR uint16_t g_colours[256];
 
 static TaskHandle_t volatile g_scan;
 
-static uint16_t *g_strip[STRIPS];       /* in internal RAM; g_strip[0] is NULL when there are no strips */
-static async_memcpy_handle_t g_dma;
-static SemaphoreHandle_t g_strips_free;
+static int g_ppa;               /* the PPA's way is there */
 
-enum way { WAY_FEW, WAY_STRIPS, WAY_COPY, WAY_DIRECT, WAYS };
+enum way { WAY_FEW, WAY_PPA, WAY_COPY, WAY_DIRECT, WAYS };
 
 static struct {
     unsigned pictures[WAYS];
@@ -145,7 +134,7 @@ static struct {
 } g_stats;
 
 /* What the time of one picture went to. Other tasks of this core are in it: the sound, the input, the log. */
-enum { PART_COPY, PART_CONVERT, PART_DMA_START, PART_DMA_WAIT, PART_FLIP, PARTS };
+enum { PART_COPY, PART_CONVERT, PART_PPA_START, PART_PPA_WAIT, PART_FLIP, PARTS };
 static int64_t g_parts_us[PARTS];
 _Static_assert(sizeof(g_parts_us) == sizeof(g_stats.parts_us), "a sum for each part");
 
@@ -162,12 +151,6 @@ IRAM_ATTR __attribute__((noinline)) void tan_convert(uint16_t *panel, const uint
                                                      const uint16_t *colours, int x0, int y0, int x1, int y1)
 {
     tan_convert_inline(panel, picture, p, colours, x0, y0, x1, y1);
-}
-
-IRAM_ATTR __attribute__((noinline)) void tan_strip_fill(uint16_t *strip, const uint8_t *picture, int stride,
-                                                        const uint16_t *colours, int x)
-{
-    tan_strip_inline(strip, picture, stride, colours, x);
 }
 
 static void convert(const uint8_t *picture, const struct part *part)
@@ -226,99 +209,39 @@ static int panel_open(void)
     return 1;
 }
 
-static IRAM_ATTR bool strip_done(async_memcpy_handle_t dma, async_memcpy_event_t *event, void *unused)
+/* The PPA's interrupt comes on the game's core, also when the scan task opens it (tan_ppa.c). */
+static void ppa_open(void)
 {
-    BaseType_t woken = pdFALSE;
-
-    (void)dma;
-    (void)event;
-    (void)unused;
-    xSemaphoreGiveFromISR(g_strips_free, &woken);
-    return woken == pdTRUE;
-}
-
-/* In the scan task: the DMA's interrupt is then on its core and not on the game's. */
-static void strips_open(void)
-{
-    const char *value = getenv("TA_STRIPS");
-    /* The driver takes a job back after it has called strip_done(): more jobs than strips. */
-    const async_memcpy_config_t config = { .backlog = STRIPS * 2, .dma_burst_size = DMA_BURST };
-    int i;
-
-    if (value == NULL || *value == 0 || strcmp(value, "0") == 0) {
-        ta_log("pres: pictures go to the panel %s", g_always_copy ? "by a copy" : "directly (TA_STRIPS=1: in strips, by DMA)");
+    if (g_always_direct || g_always_copy) {
+        ta_log("pres: pictures go to the panel %s", g_always_copy ? "by a copy" : "directly");
         return;
     }
-    for (i = 0; i < 2; i++) {
-        if (g_panel[i] != NULL && (uintptr_t)g_panel[i] % 128 != 0) {
-            ta_log("pres: no strips: the panel's memory is not on a cache line");
-            return;
-        }
-    }
-    for (i = 0; i < STRIPS; i++) {
-        g_strip[i] = heap_caps_aligned_alloc(128, TAN_STRIP_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-    }
-    g_strips_free = xSemaphoreCreateCounting(STRIPS, STRIPS);
-    if (g_strip[0] != NULL && g_strip[1] != NULL && g_strips_free != NULL
-        && esp_async_memcpy_install_gdma_axi(&config, &g_dma) == ESP_OK) {
-        ta_log("pres: pictures go to the panel in strips, by DMA");
-        return;
-    }
-    ta_log("pres: no strips: no internal memory or no DMA channel");
-    for (i = 0; i < STRIPS; i++) {
-        heap_caps_free(g_strip[i]);
-        g_strip[i] = NULL;
-    }
-    if (g_strips_free != NULL) {
-        vSemaphoreDelete(g_strips_free);
-        g_strips_free = NULL;
-    }
+    g_ppa = tan_ppa_open();
+    ta_log("pres: %s", g_ppa ? "the PPA colours the pictures (TA_DIRECT=1: the CPU does it)"
+                             : "pictures go to the panel directly: no internal memory or no PPA");
 }
 
 /*
- * The columns x0 to x1 - 1 to the back buffer, over the picture's whole
- * height. Returns 0 when the DMA fails: from then on there are no strips.
- * Their memory stays, because the DMA can still be reading it.
+ * The back buffer has a part of a picture, which is not shown. The scan task
+ * goes round again and draws all of it without the PPA.
  */
-static int strips_out(const uint8_t *picture, int x0, int x1)
+static void ppa_failed(enum tan_ppa_result result)
 {
-    int free_strips = 0;
-    int next = 0;
-    int good = 1;
-    int x;
-    int64_t at = esp_timer_get_time();
+    g_ppa = 0;
+    if (result == TAN_PPA_SILENT && g_panel[1] != NULL) {
+        const int shown = g_back ^ 1;
 
-    for (x = x0; x < x1 && good; x += TAN_STRIP) {
-        uint16_t *to = g_panel[g_back] + (size_t)(g_place.row + x) * TAN_PANEL_WIDTH;
-
-        if (xSemaphoreTake(g_strips_free, pdMS_TO_TICKS(DMA_TIMEOUT_MS)) != pdTRUE) {
-            good = 0;
-            break;
-        }
-        at = part_took(PART_DMA_WAIT, at);
-        tan_strip_fill(g_strip[next], picture, g_place.width, g_colours, x);
-        at = part_took(PART_CONVERT, at);
-        if (esp_async_memcpy(g_dma, to, g_strip[next], TAN_STRIP_BYTES, strip_done, NULL) != ESP_OK) {
-            xSemaphoreGive(g_strips_free);
-            good = 0;
-        }
-        at = part_took(PART_DMA_START, at);
-        /* The DMA works in order, so the strip that is free is always the older one. */
-        next = (next + 1) % STRIPS;
+        ta_log("pres: the PPA can still write into one panel buffer: only the other one is used, so the picture can tear");
+        g_panel[0] = g_panel[shown];
+        g_panel[1] = NULL;
+        g_todo[0] = g_todo[shown];
+        g_dirty_border[0] = g_dirty_border[shown];
+        g_back = 0;
     }
-    while (free_strips < STRIPS && xSemaphoreTake(g_strips_free, pdMS_TO_TICKS(DMA_TIMEOUT_MS)) == pdTRUE) {
-        free_strips++;
-    }
-    part_took(PART_DMA_WAIT, at);
-    good = good && free_strips == STRIPS;
-    while (free_strips-- > 0) {
-        xSemaphoreGive(g_strips_free);
-    }
-    if (!good) {
-        g_strip[0] = NULL;
-        ta_log("pres: the DMA failed: no strips from here on");
-    }
-    return good;
+    /* The flip's signal was taken: the next picture has nothing to wait for. */
+    g_flip_us = 0;
+    ta_frames_touch();
+    ta_video_poke();
 }
 
 /* Waits until the panel has stopped reading the buffer that was on screen before the last flip. */
@@ -377,20 +300,20 @@ static void stats(enum way way, int64_t pixels, int64_t wait_us, int64_t lock_us
             all += n;
             mean[i] = n != 0 ? (unsigned)(g_stats.work_us[i] / n) : 0;
         }
-        ta_log("pres: panel %.1f pictures/s, wait %u us, lock %u us, locked %u us; strips %u of %u us, few rows %u of "
-               "%u us, copied %u of %u us, direct %u of %u us; %u bytes of stack free",
+        ta_log("pres: panel %.1f pictures/s, wait %u us, lock %u us, locked %u us; by the PPA %u of %u us, few rows "
+               "%u of %u us, copied %u of %u us, direct %u of %u us; %u bytes of stack free",
                (double)((float)all * 1e6f / (float)(now - g_stats.since_us)), (unsigned)(g_stats.wait_us / all),
-               (unsigned)(g_stats.lock_us / all), (unsigned)(g_stats.locked_us / all), g_stats.pictures[WAY_STRIPS],
-               mean[WAY_STRIPS], g_stats.pictures[WAY_FEW], mean[WAY_FEW], g_stats.pictures[WAY_COPY],
+               (unsigned)(g_stats.lock_us / all), (unsigned)(g_stats.locked_us / all), g_stats.pictures[WAY_PPA],
+               mean[WAY_PPA], g_stats.pictures[WAY_FEW], mean[WAY_FEW], g_stats.pictures[WAY_COPY],
                mean[WAY_COPY], g_stats.pictures[WAY_DIRECT], mean[WAY_DIRECT],
                (unsigned)uxTaskGetStackHighWaterMark(NULL));
         all -= g_stats.pictures[WAY_FEW];
         if (all != 0) {
-            ta_log("pres: panel parts, %u large pictures of %u pixels: copy %u us, convert %u us, DMA start %u us, "
-                   "DMA wait %u us, flip %u us; longest %u us",
+            ta_log("pres: panel parts, %u large pictures of %u pixels: copy %u us, convert or turn %u us, PPA "
+                   "start %u us, PPA wait %u us, flip %u us; longest %u us",
                    all, (unsigned)(g_stats.pixels / all), (unsigned)(g_stats.parts_us[PART_COPY] / all),
-                   (unsigned)(g_stats.parts_us[PART_CONVERT] / all), (unsigned)(g_stats.parts_us[PART_DMA_START] / all),
-                   (unsigned)(g_stats.parts_us[PART_DMA_WAIT] / all), (unsigned)(g_stats.parts_us[PART_FLIP] / all),
+                   (unsigned)(g_stats.parts_us[PART_CONVERT] / all), (unsigned)(g_stats.parts_us[PART_PPA_START] / all),
+                   (unsigned)(g_stats.parts_us[PART_PPA_WAIT] / all), (unsigned)(g_stats.parts_us[PART_FLIP] / all),
                    (unsigned)g_stats.longest_us);
         }
         memset(&g_stats, 0, sizeof(g_stats));
@@ -478,8 +401,8 @@ static void scan_out(void)
     if (g_dirty_border[g_back]) {
         memset(g_panel[g_back], 0, TAN_PANEL_WIDTH * TAN_PANEL_HEIGHT * sizeof(uint16_t));
         *todo = (struct part){ 0, 0, width, height };
-        if (g_strip[0] != NULL) {
-            /* The DMA is about to write there. */
+        if (g_ppa) {
+            /* The PPA is about to write there. */
             esp_cache_msync(g_panel[g_back], TAN_PANEL_WIDTH * TAN_PANEL_HEIGHT * sizeof(uint16_t),
                             ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         }
@@ -499,9 +422,25 @@ static void scan_out(void)
     if (tan_place_direct(&g_place) && todo->y1 - todo->y0 <= TAN_FEW_ROWS) {
         way = WAY_FEW;
         convert(pixels, todo);
-    } else if (g_strip[0] != NULL && tan_place_strips(&g_place)
-               && strips_out(pixels, todo->x0 & ~(TAN_STRIP - 1), (todo->x1 + TAN_STRIP - 1) & ~(TAN_STRIP - 1))) {
-        way = WAY_STRIPS;
+    } else if (g_ppa && tan_place_strips(&g_place)) {
+        struct tan_ppa_times times;
+        enum tan_ppa_result result;
+
+        way = WAY_PPA;
+        copy_free();
+        tan_ppa_colours(colours);
+        tan_ppa_draw(g_panel[g_back], pixels, &g_place, todo->x0, todo->y0, todo->x1, todo->y1);
+        ta_frames_screen_unlock();
+        unlocked = esp_timer_get_time();
+        locked = 0;
+        result = tan_ppa_wait(&times);
+        if (result != TAN_PPA_DONE) {
+            ppa_failed(result);
+            return;
+        }
+        g_parts_us[PART_CONVERT] = times.turn_us;
+        g_parts_us[PART_PPA_START] = times.start_us;
+        g_parts_us[PART_PPA_WAIT] = times.wait_us;
         /* The flip writes the cache back, and the CPU wrote nothing here: one row is enough for it. */
         last = first + 1;
     } else {
@@ -637,7 +576,7 @@ void host_alert(void)
 static void scan_main(void *unused)
 {
     (void)unused;
-    strips_open();
+    ppa_open();
     while (!atomic_load(&g_down)) {
         int asked = MESSAGE_ASKED;
 
@@ -795,9 +734,15 @@ void host_window_client_origin(int *x, int *y)
 
 /* ---- Start and end ------------------------------------------------------- */
 
+static int option(const char *name)
+{
+    const char *value = getenv(name);
+
+    return value != NULL && *value != 0 && strcmp(value, "0") != 0;
+}
+
 void ta_pres_init(void)
 {
-    const char *value;
     TaskHandle_t scan = NULL;
 
     if (g_inited) {
@@ -805,10 +750,9 @@ void ta_pres_init(void)
     }
     g_main = xTaskGetCurrentTaskHandle();
     (void)ta_pres_us();
-    value = getenv("TA_NO_DIALOG");
-    g_no_dialog = value != NULL && *value != 0 && strcmp(value, "0") != 0;
-    value = getenv("TA_COPY");
-    g_always_copy = value != NULL && *value != 0 && strcmp(value, "0") != 0;
+    g_no_dialog = option("TA_NO_DIALOG");
+    g_always_direct = option("TA_DIRECT");
+    g_always_copy = option("TA_COPY");
     ta_frames_set_desktop(TAN_PANEL_HEIGHT, TAN_PANEL_WIDTH);
     if (panel_open()) {
         if (xTaskCreatePinnedToCore(scan_main, "ta-scan", SCAN_STACK, NULL, SCAN_PRIORITY, &scan, SCAN_CORE) == pdPASS) {

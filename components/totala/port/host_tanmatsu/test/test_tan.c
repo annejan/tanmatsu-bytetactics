@@ -106,7 +106,7 @@ static void test_strips(int width)
     free(picture);
 }
 
-/* The 8-bit turn of tan_bench.c, coloured afterwards, against tan_convert_inline(). */
+/* The 8-bit turn, coloured afterwards, against tan_convert_inline(): the whole height and parts of it. */
 static void test_turn(void)
 {
     enum { WIDTH = 800, HEIGHT = TAN_PANEL_WIDTH };
@@ -115,7 +115,7 @@ static void test_turn(void)
     uint8_t *picture = aligned_alloc(128, WIDTH * HEIGHT);
     uint8_t *turned = aligned_alloc(128, WIDTH * HEIGHT);
     uint16_t *want = malloc(WIDTH * HEIGHT * 2);
-    int i, bad = 0;
+    int i, round, bad = 0;
 
     tan_place_for(&p, WIDTH, HEIGHT);
     for (i = 0; i < 256; i++) {
@@ -124,12 +124,18 @@ static void test_turn(void)
     for (i = 0; i < WIDTH * HEIGHT; i++) {
         picture[i] = (uint8_t)rand();
     }
-    for (i = 0; i < WIDTH; i += 4) {
-        tan_turn_four_inline(turned + (size_t)i * HEIGHT, picture, WIDTH, i);
-    }
     tan_convert_inline(want, picture, &p, colours, 0, 0, WIDTH, HEIGHT);
-    for (i = 0; i < WIDTH * HEIGHT; i++) {
-        bad += colours[turned[i]] != want[i];
+    for (round = 0; round < 20; round++) {
+        int y0 = round == 0 ? 0 : rand() % (HEIGHT / 4) * 4;
+        int y1 = round == 0 ? HEIGHT : y0 + (1 + rand() % ((HEIGHT - y0) / 4)) * 4;
+        int rows = y1 - y0;
+
+        for (i = 0; i < WIDTH; i += 4) {
+            tan_turn_four_inline(turned + (size_t)i * rows, picture, WIDTH, i, y0, y1);
+        }
+        for (i = 0; i < WIDTH * rows; i++) {
+            bad += colours[turned[i]] != want[i / rows * HEIGHT + HEIGHT - y1 + i % rows];
+        }
     }
     check(bad == 0, "the 8-bit picture turned");
     free(picture);

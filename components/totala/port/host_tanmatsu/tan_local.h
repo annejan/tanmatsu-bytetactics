@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Calls between tan_video.c, tan_input.c and tan_audio.c, and the pieces of
+ * Calls between tan_video.c, tan_ppa.c, tan_input.c and tan_audio.c, and the pieces of
  * plain arithmetic that test/test_tan.c checks on the PC.
  */
 #ifndef TAN_LOCAL_H
@@ -108,6 +108,7 @@ static inline __attribute__((always_inline)) void tan_convert_inline(uint16_t *p
  * TAN_STRIP rows of TAN_PANEL_WIDTH pixels, without gaps, so it is one block
  * in the panel's memory and a DMA can put it there. Only for a picture as
  * high as the panel is wide. x and the width are multiples of TAN_STRIP.
+ * For tan_bench.c: the game had this way until build 4, and it was slower.
  *
  * All 16 pixels of a row of the picture are read together: a cache line of
  * the picture is needed 4 times (64 bytes) and not 16 times.
@@ -149,22 +150,22 @@ static inline __attribute__((always_inline)) void tan_strip_inline(uint16_t *str
 
 /*
  * Turns 8-bit pixels without colouring them: four columns of the picture from
- * column x to four rows of `out`, TAN_PANEL_WIDTH bytes each, from the bottom
- * of the picture to its top. For tan_bench.c: the PPA can colour an 8-bit
- * picture but not turn it.
+ * column x, the rows y0 to y1 - 1, to four rows of `out` without gaps between
+ * them, from the bottom of the picture to its top. The PPA can colour an
+ * 8-bit picture but not turn it. x and y1 - y0 are multiples of 4.
  */
 static inline __attribute__((always_inline)) void tan_turn_four_inline(uint8_t *out, const uint8_t *picture, int stride,
-                                                                       int x)
+                                                                       int x, int y0, int y1)
 {
     typedef uint32_t __attribute__((may_alias)) word;
     word *d0 = (word *)(void *)out;
-    word *d1 = d0 + TAN_PANEL_WIDTH / 4;
-    word *d2 = d1 + TAN_PANEL_WIDTH / 4;
-    word *d3 = d2 + TAN_PANEL_WIDTH / 4;
-    const uint8_t *s = picture + (size_t)(TAN_PANEL_WIDTH - 1) * (size_t)stride + x;
+    word *d1 = d0 + (y1 - y0) / 4;
+    word *d2 = d1 + (y1 - y0) / 4;
+    word *d3 = d2 + (y1 - y0) / 4;
+    const uint8_t *s = picture + (size_t)(y1 - 1) * (size_t)stride + x;
     int left;
 
-    for (left = TAN_PANEL_WIDTH; left > 0; left -= 4) {
+    for (left = y1 - y0; left > 0; left -= 4) {
         uint32_t a = *(const word *)(const void *)s;
         uint32_t b = *(const word *)(const void *)(s - stride);
         uint32_t c = *(const word *)(const void *)(s - 2 * stride);
@@ -182,17 +183,26 @@ static inline __attribute__((always_inline)) void tan_turn_four_inline(uint8_t *
     }
 }
 
-/* 1 when tan_strip_inline() can take the picture. The first row is even: the strip then starts on a cache line. */
+/*
+ * 1 when the picture can go out in strips: it is as high as the panel is
+ * wide. Its first row on the panel is even, so a strip starts on a cache line:
+ * two rows are 1920 bytes, 15 lines of 128.
+ */
 static inline int tan_place_strips(const struct tan_place *p)
 {
-    return tan_place_direct(p) && p->height == TAN_PANEL_WIDTH && p->width % TAN_STRIP == 0 && (p->row & 1) == 0;
+    return tan_place_direct(p) && p->height == TAN_PANEL_WIDTH && (p->row & 1) == 0;
 }
 
 /*
- * A change of at most this many rows is not worth whole strips: the CPU
- * writes those pixels into the panel's memory by itself.
+ * A change of at most this many rows is not worth strips: the CPU writes those
+ * pixels into the panel's memory by itself. By the benchmark the CPU needs 34
+ * ns for a pixel and the strips 21, so a row of 32 columns saves about 0.4 us,
+ * and about 2 us when the other core is busy. What a job costs besides its
+ * pixels is not measured for strips of 32. With 28 us both ways are even at
+ * about 70 rows. With what a job of the old strips by DMA cost, 80 us and busy
+ * 290, that is at about 200 rows and busy 145. So this is a guess.
  */
-#define TAN_FEW_ROWS 96
+#define TAN_FEW_ROWS 64
 
 /* The whole picture, of any size: takes the nearest pixel. Slow, for sizes that the game is not offered. */
 static inline void tan_convert_any(uint16_t *panel, const uint8_t *picture, const struct tan_place *p,
@@ -218,10 +228,49 @@ static inline uint16_t tan_rgb565(uint32_t c)
 
 /* ---- tan_video.c, for tan_bench.c ---------------------------------------- */
 
-/* The two converters above, in internal RAM: the ones that the scan-out uses. */
+/* The first converter above, in internal RAM: the one that the scan-out uses. */
 void tan_convert(uint16_t *panel, const uint8_t *picture, const struct tan_place *p, const uint16_t *colours, int x0,
                  int y0, int x1, int y1);
-void tan_strip_fill(uint16_t *strip, const uint8_t *picture, int stride, const uint16_t *colours, int x);
+
+/* ---- tan_ppa.c ----------------------------------------------------------- */
+
+/*
+ * The CPU turns the picture, the PPA colours it into the panel's memory. For
+ * one task. The PPA's interrupt can be on the other core. One picture at a
+ * time:
+ *
+ *   tan_ppa_colours(), tan_ppa_draw(), tan_ppa_wait()
+ */
+
+/* Takes the memory and the PPA. Returns 0 when one of them is not there. */
+int tan_ppa_open(void);
+/* Gives both back. Not after TAN_PPA_SILENT: it does nothing then. */
+void tan_ppa_close(void);
+/* The colours of the next pictures, 256 of 0xAARRGGBB. Cheap when they are the same as before. */
+void tan_ppa_colours(const uint32_t *colours);
+/*
+ * Starts a part of a picture that tan_place_strips() accepts. x0 and x1 are
+ * multiples of 4. More rows than y0 to y1 - 1 can be written, from the same
+ * picture. The picture is not read any more when this returns, but the PPA
+ * still writes. No write of the CPU may wait in the cache for these rows of
+ * the panel's memory.
+ */
+void tan_ppa_draw(uint16_t *panel, const uint8_t *picture, const struct tan_place *p, int x0, int y0, int x1, int y1);
+
+enum tan_ppa_result {
+    TAN_PPA_DONE,
+    TAN_PPA_REFUSED,    /* The picture is not complete. Nothing is written any more, and all is given back. */
+    TAN_PPA_SILENT      /* No answer in time. The PPA can still write into this panel buffer, so do not use it again. */
+};
+
+struct tan_ppa_times {
+    int64_t turn_us;
+    int64_t start_us;   /* to hand the jobs to the driver, with its work on the cache */
+    int64_t wait_us;
+};
+
+/* Waits for the end of the picture. After any answer but TAN_PPA_DONE the PPA is not used again. */
+enum tan_ppa_result tan_ppa_wait(struct tan_ppa_times *times);
 
 /* ---- tan_float.c --------------------------------------------------------- */
 

@@ -421,8 +421,9 @@ the first log.
   internal RAM and the AXI DMA writes them to the panel. PSRAM traffic for a
   whole picture 0.9 MB, was 2.4 MB (arithmetic). Estimated 7 to 10 ms a
   picture, was about 23 ms in busy scenes (build 1's log). The picture's lock
-  is held longer: 7 to 10 ms, was 2 to 6. (Since build 3 the strips are off;
-  `TA_STRIPS=1` in `ta.cfg` turns them on.) Not the PPA: two passes and 2.1 MB a picture.
+  is held longer: 7 to 10 ms, was 2 to 6. (Off in builds 3 and 4 unless
+  `TA_STRIPS=1`; build 5 has no such option and uses the PPA, see there.) Not the
+  PPA: two passes and 2.1 MB a picture.
 - **Profiler in debug builds** (`tan_profile.c`): `/sd/totala/profile.bin` at a
   normal end, read by `tools/host/profile_report.py` with the ELF file of that
   build. Its buffer was halved to 128 KB in the integration, for the heap in a
@@ -565,7 +566,7 @@ review: see "After the review of build 3".) Everything below was measured on the
   a picture on the badge, 300 KB) was there to free the game's lock early, and
   the game does not need that any more. The copy is still used for the windowed
   frame, and its memory goes back when the full-screen display draws again.
-  `TA_COPY=1` brings it back for all, `TA_STRIPS=1` the strips.
+  `TA_COPY=1` brings it back for all, `TA_STRIPS=1` the strips (gone in build 5).
   `TA_NO_STRIPS` does nothing now.
 - **Points of a model piece are rotated in one loop, with integers**
   (`ta_turn_points()` in `port/rt/ta_fast.h`). The same results bit for bit: when
@@ -584,7 +585,8 @@ review: see "After the review of build 3".) Everything below was measured on the
   `gen_build.py` leaves the game's functions in flash.
 - **A screenshot gives its memory back**, and takes 340 KB in place of 1.2 MB.
 - `components/esp_driver_ppa` is Espressif's driver with a colour table for 8-bit
-  pictures, from tanmatsu-redalert (Apache-2.0). Only the benchmark uses it.
+  pictures, from tanmatsu-redalert (Apache-2.0). Only the benchmark uses it (since
+  build 5 the scan-out too).
 
 ### Memory against build 2
 
@@ -897,3 +899,101 @@ save loads, Pause starts it and the units go on. Pictures of both were looked at
 `badge_sim_test.sh` needs an `rvrun` folder made from the library with `TA_HARNESS=1`.
 With the ordinary library the game waits in its menu until the time limit, and the
 test says DIFFERS with exit code 124 and no trace.
+
+## Build 5 (2026-12-24), not run on a badge yet
+
+`application.bin` 2,421,952 bytes of 3,276,800, RELEASE=1 2,248,176 bytes. The
+benchmark ran on the badge. The new code did not: only on the PC, with a stand-in for
+the PPA.
+
+### The benchmark on the badge (`TA_BENCH=1`, `log15-bench.txt`)
+
+A whole picture of 800x480, median. "Busy" is while the other core copies blocks in
+PSRAM. Both cores share the first data cache, so loops of the CPU get about 3 times
+slower then. The PPA does not.
+
+| | alone | busy |
+|---|---|---|
+| direct: `tan_convert()` into the panel's memory (builds 3 and 4) | 12.9 ms | 45.1 ms |
+| the CPU turns 8-bit strips of 64 columns in internal RAM, the PPA colours them | 7.9 ms | 20.8 ms |
+| the CPU turns 8-bit, PSRAM to PSRAM | 6.7 ms | 19.0 ms |
+| the PPA colours that | 7.6 ms | 8.3 ms |
+| 16-bit strips by DMA, 64 columns | 10.0 ms | 44.1 ms |
+| 16-bit strips by DMA, 16 columns (`TA_STRIPS=1`) | 12.6 ms | 53.3 ms |
+
+In a battle the direct way took 17 to 20 ms a picture.
+
+### Decisions
+
+- **The CPU turns strips, the PPA colours them** (`tan_ppa.c`): the default for pictures
+  480 high. Other sizes, changes of few rows, no memory or no PPA: the direct way.
+- **Strips of 32 columns, not 64**: 30 KB in place of 60. With music, 64 would leave
+  about 120 KB of internal RAM, which is the limit. Only 64 was measured for the PPA.
+  For the strips by DMA 32 columns in place of 64 cost 1.0 ms more alone (10,981
+  against 10,022 us) and 3.5 ms more busy (47,609 against 44,132 us): 80 and 290 us for
+  each of the 12 jobs more. If the PPA's jobs cost the same, a picture takes about 9 ms
+  alone and 24 ms busy.
+- **A repair in the PPA's driver** (`ppa_core.c`, `ppa_transaction_done_cb()`). The PPA's
+  interrupt is on core 0, the game's: the panel's driver is the first to take the 2D-DMA,
+  in `app_main()`. The scan task gives its jobs on core 1. In ESP-IDF v6.0.2 a job that
+  came in while the interrupt ended the last one could stay in the queue, and nobody
+  started it: no answer for 100 ms, or two strips in the wrong order. Now the interrupt
+  frees the engine under the same lock under which it sees the empty queue. Found by
+  reading, not seen on a badge.
+- **The game's core gets the PPA's interrupts**: 25 for a whole picture, and each one also
+  starts the next job if that waits already. The old strips had theirs on the scan task's
+  core. The time is not measured, and it is not in `pres: panel parts`.
+- **The PPA's table is loaded only when the palette changed.** The driver loaded it at
+  every job: 512 register writes, at most 28 us on the idle badge (13 jobs took 0.33 ms
+  longer than one), so at most 0.7 ms for a picture of 25 jobs. Now it loads after `ppa_blend_set_l8_clut()` only. Whether the
+  table survives the engine's reset before each job is not in the register headers, so
+  the driver reads four entries of each input back and loads again if they differ.
+- **Parts of a picture**: columns go in fours, rows in 32s. Two rows of the panel are
+  15 cache lines of 128 bytes, and jobs start on an even row, so the lines beside a
+  job are not dropped.
+- `TAN_FEW_ROWS` is 64, was 96. A guess: by arithmetic both ways cost the same at 70
+  rows if a job costs 28 us, and at 145 to 200 if it costs as much as with the DMA.
+- **The picture's lock** is released when the last strip is turned. The wait for the
+  last jobs comes after it.
+- **The windowed frame** goes this way too, without its copy, when it is 480 high. The
+  game waits for the turn then, not for the copy.
+- **When the PPA refuses a job or does not answer in 100 ms**, the log says so once, the
+  part of a picture is not shown, and the CPU does everything from there on. Without
+  an answer the strips and that panel buffer are left alone. One buffer is left, so
+  pictures can tear.
+- **Options**: `TA_DIRECT=1` is the old way, `TA_COPY=1` the copy (no PPA either).
+  `TA_STRIPS` is gone: slower than this in every measurement. The benchmark keeps
+  those cases.
+
+### Internal RAM against build 4
+
+| | build 4 | build 5 |
+|---|---|---|
+| code in internal RAM | 139,960 bytes | 140,278 bytes |
+| static data | 53,080 bytes | 54,160 bytes |
+| strips, taken at the start | | 30,720 bytes |
+| the PPA's driver, taken at the start | | 2 to 3 KB, estimated |
+
+By that sum the least free internal RAM of the big battle goes from 216 to about
+182 KB, and to about 146 KB with music.
+
+### Tested on the PC
+
+`host_tanmatsu/test/run.sh` passes: whole and partial pictures against the rule, palette
+changes, ways mixed on the same buffer, a refused job, no answer and then a very late
+one, no PPA, no memory. The release build has the same code; nothing in it needs
+`tan_bench.c`. The repair in the PPA's driver has a test of its own, `test_ppa.c`: the real
+functions, in every order that two cores can run them. The table that is loaded only once
+has no test on the PC.
+
+### To measure on the badge
+
+1. `TA_BENCH=1`: 27 lines now. The second one, "the game's way", is the real code with
+   strips of 32. Compare it with "strips of 64, PPA colours", and look for
+   `WRONG PICTURE`. That would also show a table that is not loaded.
+2. The log must say `pres: the PPA colours the pictures`. Then `pres: panel` ("by the
+   PPA") and `pres: panel parts` in the big battle, against 17 to 20 ms, and once more
+   with `TA_DIRECT=1`.
+3. Colours when the palette changes: menu to match and back, and fades.
+4. The panel while the PPA writes: no flicker, no blue flash, no sound underruns.
+5. `mem` and `alive`: about 182 KB of least free internal RAM, 146 KB with music.
