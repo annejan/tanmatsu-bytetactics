@@ -41,6 +41,8 @@ INLINE = "the block's start without a call"
 NO_HARNESS = "no replay harness, no modules (TA_NO_HARNESS)"
 SPEED = "the same result with fewer steps"
 CALL = "an argument in the way that its function reads it on RISC-V (elf_link.py, signature())"
+MAP_LIST = "the list of maps is kept, without those that cannot fit (port/rt/game/ta_map_list.cpp)"
+SAVE = "a match is saved one account at a time (port/rt/ta_save_bank.h)"
 ROOM = "no unit and no wreck when memory runs low (port/rt/game/ta_room.cpp)"
 UNIT_MODEL = "LoadNative((unsigned)((void **)g_game->types.get())[{}->unitDefIndex])"
 USE_MODEL = "ta_model_use(((void **)g_game->types.get())[{}->unitDefIndex])"
@@ -52,6 +54,9 @@ DECLARE_SOUNDS = ("void* __cdecl ta_sound_get(const char*);\nvoid** __cdecl ta_s
 
 DECLARE_MAPS = ("void* __cdecl ta_map_load(const char*);\nvoid* __cdecl ta_map_tiles(void);\n"
                 "int __cdecl ta_skirmish_fits(const char*);\n")
+DECLARE_MAP_LIST = ("void __cdecl ta_maps_begin(void);\nvoid __cdecl ta_maps_name(const char*);\n"
+                    "void __cdecl ta_maps_open(void);\nint __cdecl ta_maps_has(const char*, const char*);\n"
+                    "void __cdecl ta_maps_end(int);\n")
 DECLARE_MATCH = ("int __cdecl ta_mission_fits(void);\nvoid __cdecl ta_match_too_large(void);\n"
                  "int __cdecl ta_match_may_start(void);\nvoid __cdecl ta_match_say_refused(void);\n")
 DECLARE_FRAMES = ("struct host_frame;\nextern \"C\" {\nint __cdecl ta_frame_next(struct host_frame*);\n"
@@ -602,6 +607,62 @@ LOW_MEMORY_EDITS = (
      "            AddOrder(MissionType((unsigned char)kind), 1, owner, 0, 0, id, amount);\n"),
     ("src/frontend/frontend.cpp", ROOM, "            surface = LoadBitmapByName(name, (int)buf);\n",
      "            surface = ta_room_for_picture() ? LoadBitmapByName(name, (int)buf) : 0;\n"),
+    # The list of skirmish maps.
+    ("src/files/hpi.cpp", MAP_LIST, "static void FreeArchiveRecord(OPENHAPIFILE* p)\n{\n",
+     "// A number that differs when an archive comes, goes or gets another size.\n"
+     "unsigned int __cdecl ta_archives_key(void)\n{\n    Display* display = GetDisplay();\n"
+     "    unsigned int key = 2166136261u;\n    for (int i = 0; i < display->count; i++) {\n"
+     "        for (const char* p = display->files[i]->name; *p != 0; p++)\n"
+     "            key = (key ^ (unsigned char)*p) * 16777619u;\n"
+     "        // Most archives are closed until a file in them is read.\n"
+     "        void* file = display->files[i]->fp != 0 ? display->files[i]->fp : host_file_open_read(display->files[i]->name);\n"
+     "        key = (key ^ (file != 0 ? host_file_size(file) : 0)) * 16777619u;\n"
+     "        if (file != 0 && file != display->files[i]->fp)\n            host_file_close(file);\n"
+     "    }\n    return key;\n}\n\n"
+     "static void FreeArchiveRecord(OPENHAPIFILE* p)\n{\n"),
+    # The game added ten .hpi files at a time: at the first start the list missed the maps in the others.
+    ("src/game/cd_check.cpp", MAP_LIST, "left = 10;", "left = 1000;"),
+    ("src/frontend/map_enum.cpp", MAP_LIST, "    s.count = files.size();\n",
+     "    s.count = files.size();\n    ta_maps_begin();\n    for (s.i = 0; s.i < s.count; s.i++)\n"
+     "        ta_maps_name(files[s.i].data);\n    ta_maps_open();\n"),
+    ("src/frontend/map_enum.cpp", MAP_LIST,
+     "        TdfFile parser;\n        if (parser.LoadFile(a.path) != 0\n"
+     "            && g_seams.mission->SelectSchema(3, &parser, 0) != 0) {\n",
+     "        if (ta_maps_has(files[s.i].data, a.path)) {\n"),
+    ("src/frontend/map_enum.cpp", MAP_LIST, "    SetCursorMode(0x13);\n",
+     "    ta_maps_end(s.i >= s.count);\n    SetCursorMode(0x13);\n"),
+    # A saved game.
+    ("src/files/hapi_bank.cpp", SAVE, "#include \"hapi_bank.h\"\n",
+     "#include \"hapi_bank.h\"\n#include \"ta_save_bank.h\"\n#define host_file_write SaveWrite\n"),
+    ("src/files/hapi_bank.cpp", SAVE,
+     "    h.size = host_file_seek(file, 0, HOST_SEEK_CUR) - off;\n",
+     "    h.size = host_file_seek(file, 0, HOST_SEEK_CUR) - off;\n    AccountWritten(this, slot, buf);\n"),
+    ("src/files/hapi_bank.cpp", SAVE,
+     "int AccountBank::OpenAccount(const char* name)\n{\n    for (int i = 0; i < bank->count; i++) {\n",
+     "int AccountBank::OpenAccount(const char* name)\n{\n    for (int i = FirstAccount(this, name); i < bank->count; i++) {\n"),
+    ("src/game/settings_campaign.cpp", SAVE, "    file.NewBank();\n    (&file)->OpenAccount(g_summaryAccountName);\n\n    sprintf(",
+     "    file.NewBank();\n    if (!ta_save_begin(&file, path, g_saveBankName)) {\n        file.CloseBank();\n"
+     "        return 0;\n    }\n"
+     "    (&file)->OpenAccount(g_summaryAccountName);\n\n    sprintf("),
+    ("src/game/settings_campaign.cpp", SAVE, "    int result = file.SaveBank(path, g_saveBankName, 1, 0);\n",
+     "    int result = ta_save_end(&file, path);\n"),
+    ("src/map/plot_map.cpp", SAVE,
+     "    int size = g_game->width * g_game->height;\n    unsigned char* buf = new unsigned char[size];\n"
+     "    Cell* cells = g_game->cells;\n    for (int i = 0; i < size; i++) {\n        buf[i] = cells[i].metal;\n    }\n"
+     "    file->OpenNamedBox(\"Plotmap\");\n    file->WriteBox(buf, size);\n    delete[] buf;\n",
+     "    int size = g_game->width * g_game->height;\n    file->OpenNamedBox(\"Plotmap\");\n"
+     "    unsigned char* buf = ta_save_box(file, size);\n"
+     "    Cell* cells = g_game->cells;\n    for (int i = 0; i < size; i++) {\n        buf[i] = cells[i].metal;\n    }\n"),
+    ("src/map/plot_map.cpp", SAVE,
+     "    unsigned char* buf = new unsigned char[size];\n    if (buf) {\n        for (int i = 0; i < size; i++) {\n"
+     "            buf[i] = (cells",
+     "    file->OpenNamedBox(\"Plotmap\");\n    unsigned char* buf = ta_save_box(file, size);\n"
+     "    if (buf) {\n        for (int i = 0; i < size; i++) {\n            buf[i] = (cells"),
+    ("src/map/plot_map.cpp", SAVE,
+     "        }\n        file->OpenNamedBox(\"Plotmap\");\n        file->WriteBox(buf, size);\n        delete[] buf;\n", "        }\n"),
+    ("src/game/savegame.cpp", SAVE, "        SaveGameFile(g_game->saveName_38c6b, text, host_wall_seconds());\n",
+     "        if (!SaveGameFile(g_game->saveName_38c6b, text, host_wall_seconds())) {\n"
+     "            ta_save_failed();\n            ClearSelectedGadget(gadget);\n            return;\n        }\n"),
     # The badge has no address space to reserve: the block has one size.
     # A match takes 2.4 MB, 22.5 bytes per map cell, 1 KB per tile picture
     # and 5 KB per unit of it (ta_map_load.cpp).
@@ -653,7 +714,11 @@ DECLARING = (
                                 "src/ingame/game_dialogs.cpp")),
     ("int __cdecl ta_room_for_unit(unsigned short);\nint __cdecl ta_room_for_wreck(void*);\n",
      ("src/units/units.cpp", "src/map/features.cpp")),
-    ("int __cdecl ta_room_for_save(void);\n", ("src/game/savegame.cpp",)),
+    ("int __cdecl ta_room_for_save(void);\nvoid __cdecl ta_save_failed(void);\n", ("src/game/savegame.cpp",)),
+    ("int __cdecl ta_save_begin(void*, const char*, const char*);\nint __cdecl ta_save_end(void*, const char*);\n",
+     ("src/game/settings_campaign.cpp",)),
+    ("unsigned char* __cdecl ta_save_box(void*, int);\n", ("src/map/plot_map.cpp",)),
+    (DECLARE_MAP_LIST, ("src/frontend/map_enum.cpp",)),
     ("int __cdecl ta_room_for_picture(void);\n", ("src/frontend/frontend.cpp",)),
     ("int __cdecl ta_room_for_save_screen(void);\nvoid __cdecl ta_room_for_menu(void);\n", ("src/frontend/options.cpp",)),
     ("int __cdecl ta_room_for_order(void);\n", ("src/orders/order_list.cpp",)),

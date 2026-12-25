@@ -46,6 +46,14 @@ static uintptr_t exe_first, exe_last;
 static size_t total, freed, least, failed, blocks, last_failed;
 static size_t largest_seen;
 
+/* Says which request found no room. */
+static void tell(size_t n)
+{
+    failed++;
+    last_failed = n;
+    fprintf(stderr, "heap: no room for %zu bytes, %zu free\n", n, freed);
+}
+
 static int mine(const void *p) { return (const char *)p >= base && (const char *)p < end; }
 static int from_exe(void *ra) { return heap != NULL && (uintptr_t)ra >= exe_first && (uintptr_t)ra < exe_last; }
 
@@ -61,8 +69,7 @@ static void *take(size_t n)
         if (freed < least)
             least = freed;
     } else {
-        failed++;
-        last_failed = n;
+        tell(n);
     }
     pthread_mutex_unlock(&lock);
     return p;
@@ -122,8 +129,7 @@ void *realloc(void *old, size_t n)
         if (freed < least)
             least = freed;
     } else {
-        failed++;
-        last_failed = n;
+        tell(n);
     }
     pthread_mutex_unlock(&lock);
     return p;

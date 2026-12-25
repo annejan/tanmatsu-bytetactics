@@ -32,9 +32,9 @@
 // that do not play are freed first.
 //
 // ta_room_for_save_screen() is asked before the Save Game screen opens, and
-// ta_room_for_save() before the match is saved. The game builds the whole saved
-// game in the heap first, up to 2.3 MB and more with many orders. No room: a
-// line of text, and the match goes on. A message box needs memory itself, so it
+// ta_room_for_save() before the match is saved. The game builds the units of a
+// saved game in the heap before it writes them, 0.7 MB for 230 units and more
+// with many orders. No room: a line of text, and the match goes on. A message box needs memory itself, so it
 // opens only when that is there.
 //
 // ta_room_for_picture() is asked before a screen of the in-game menu loads its
@@ -81,21 +81,19 @@ const unsigned int kHeapForLoad = 384u << 10;
 const unsigned int kHeapInOnePiece = 192u << 10;
 const int kLogEvery = 25;
 
-// A saved game: two bytes a map cell and one more for a copy, a record of each
-// unit with its orders and script, and the features. Measured on the PC: a
-// match with 200 units failed with 1,450 KB on Canal Crossing (283,728 cells)
-// and with 2,200 KB on Brain Coral (409,600 cells). Measured on the badge: a
-// save of 143 units on Canal Crossing took 1,993 KB where this sum, with 448 KB
-// for the rest, said 1,735 KB. The rest is that difference more, and 126 KB.
-// It is not the most that a save can take: in 32 of 167 campaign missions it
-// took more, by up to 803 KB. That part is the buffers with which the game
-// packs a large piece. It does without them when they do not fit, and writes
-// the piece unpacked. Such saves loaded well, with 340 KB left at the least.
-// So the sum stays: a higher one would refuse saves that work.
-const unsigned int kSaveForCell = 3;
+// A saved game is made one account at a time (ta_save_bank.h). It takes as much
+// as its largest one: the units, a record of each with its orders and script, or
+// the metal of the map, a byte a cell in one piece. The rest is for the small
+// accounts, the names and what the allocator adds. Measured on the PC with the
+// badge's allocator, 230 units on Brain Coral (409,600 cells): the save worked
+// with 719 KB free and failed with 631 KB, where this sum says 946 KB. When all
+// accounts were made first, it took 2,200 KB.
+// The buffers to pack an account are not in the sum: 2.2 times its size more.
+// The game does without them when they do not fit, and writes the account
+// unpacked. Such saved games load well.
 const unsigned int kSaveForUnit = 3u << 10;
 const unsigned int kSaveForOrder = 288;
-const unsigned int kSaveForRest = 832u << 10;
+const unsigned int kSaveForRest = 256u << 10;
 
 // A screen without its background, and a message box: pieces of 101 and 208 KB.
 const unsigned int kHeapForScreen = 448u << 10;
@@ -105,6 +103,9 @@ const unsigned int kHeapForPicture = 1024u << 10;
 
 char s_noSave[] = "There is not enough free memory to save this game now. Try again when there are fewer units.";
 char s_noSaveLine[] = "Not enough free memory to save. Try with fewer units."; // 63 characters at most
+
+char s_notSaved[] = "The game could not be saved. Is the memory card full?";
+char s_notSavedLine[] = "Not saved. Is the memory card full?";
 
 // What the background of the next screen must leave free, above its own room.
 unsigned int s_keep;
@@ -136,6 +137,7 @@ void Log(const char* what)
 // What a saved game takes in the heap while it is made.
 unsigned int SaveNeeds()
 {
+    unsigned int cells = g_game->width * g_game->height;
     unsigned int units = 0, orders = 0;
     for (Unit* u = g_game->units; u <= g_game->unitsEnd; u++) {
         if (u->unitDefIndex == 0)
@@ -146,15 +148,17 @@ unsigned int SaveNeeds()
         for (Order* o = u->list2; o != nullptr; o = o->next)
             orders++;
     }
-    return g_game->width * g_game->height * kSaveForCell + units * kSaveForUnit + orders * kSaveForOrder + kSaveForRest;
+    units = units * kSaveForUnit + orders * kSaveForOrder;
+    return (units > cells ? units : cells) + kSaveForRest;
 }
 
-// Room for a saved game and `more`. The largest piece is less than half of it.
+// Room for a saved game and `more`. The metal of the map needs one piece.
 bool SaveFits(unsigned int need, unsigned int more)
 {
-    if (tacrt_heap_free() < need + more || !tacrt_heap_has(need / 2))
+    unsigned int piece = g_game->width * g_game->height + (16u << 10);
+    if (tacrt_heap_free() < need + more || !tacrt_heap_has(piece))
         ta_sound_free_silent();
-    bool fits = tacrt_heap_free() >= need + more && tacrt_heap_has(need / 2);
+    bool fits = tacrt_heap_free() >= need + more && tacrt_heap_has(piece);
     char line[100];
     sprintf(line, "room: %s: it needs %u KB, the heap has %u KB\n", fits ? "a save" : "no save", (need + more) >> 10,
             tacrt_heap_free() >> 10);
@@ -242,6 +246,15 @@ int __cdecl ta_room_for_save(void)
     else
         AddMessage(s_noSaveLine, 2, 0, 10);
     return 0;
+}
+
+// The card did not take the saved game (ta_save_bank.h).
+void __cdecl ta_save_failed(void)
+{
+    if (tacrt_heap_free() >= kHeapForScreen && tacrt_heap_has(kPieceForScreen))
+        OpenMessageBox(&g_game->gui, s_notSaved, 0x1e0, 1, 1);
+    else
+        AddMessage(s_notSavedLine, 2, 0, 10);
 }
 
 // 1 when the background of a screen can be loaded now.

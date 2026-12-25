@@ -1015,3 +1015,44 @@ at volume 0), all in `host/build/fb`. All runs ended with code 0.
   comparison takes about 0.23 s, so the speeds of that run mean nothing. Not seen by
   it: flicker or tearing on the glass. Nobody has looked at the panel yet.
 - The release file of 0.1.3 is 2,248,176 bytes, SHA-256 `02dead73...`.
+
+## Build 6 (2026-12-25), candidate for 0.1.4, not released
+
+Three changes, after the comparison with the Kingdoms port:
+
+- **The map list** (`port/rt/game/ta_map_list.cpp`). The game unpacked and parsed all map
+  files, the campaign's too, at each start. Now files without the word "network" are not
+  parsed, and the result is kept in `maplist.txt` in the settings folder. Its key has the
+  names of the map files, the names and sizes of the archives, and the sizes of loose map
+  files. The list is not kept when a file could not be read.
+- **Only maps that fit** (`ta_map_listed_fits()`): with two players and 100 units each. 49 of
+  the 99 skirmish maps of the Steam edition stay. With more players a listed map can still
+  be refused at Start.
+- **A save in pieces** (`port/rt/ta_save_bank.h`): each account is written and freed before
+  the next is made. It goes to `saving.tmp`, which gets the name of the saved game only when
+  it is complete, so a failed save leaves the older one as it was.
+- All `.hpi` files are now added at the first start. It was ten at a time, so the first list
+  missed the maps in the other three.
+
+On the badge, silent, by script (`log20.txt` to `log23.txt` in `host/build/fb`; all code 0).
+`log20` is build `b9`, the others `b10`, which has the corrections from the review:
+
+| | before | now |
+|---|---|---|
+| map list, first time | about 17 s, in each run | 4.7 to 5.4 s |
+| map list, later runs | the same | 0.19 s |
+
+- Canal Crossing: 157 to 171 units, saved, saved again over it, loaded in a new run, and
+  saved under another name with 142 units. Least free PSRAM 703 KB in the first of these runs.
+- Not tried on the badge: a full card, and a save with 200 or more units.
+
+On the PC, with the badge's memory sizes:
+
+- A save of a battle on Brain Coral needs 1,455 KB less at its peak. It works with about 720 KB
+  free and failed at 631 KB; the old one needed about 2,200 KB.
+- All 175 missions: exit code 0, the same 167 saved as before, no failed request. The least
+  free heap of a mission that saves went from 643 to 1,732 KB. This sweep ran before the
+  corrections from the review; the save tests and the five recorded matches ran after them.
+- The five recorded matches are the same, step by step.
+- A file that cannot be made, and a full card: the message appears and the older saved game
+  is unchanged.

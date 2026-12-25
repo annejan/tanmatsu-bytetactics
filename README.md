@@ -32,9 +32,14 @@ An early version, first played on a Tanmatsu on 2026-12-23.
 - After the last mission of the two original campaigns the main menu appears,
   because there are no movies.
 - In a skirmish each player can have 100 to 200 units: as many as the map
-  leaves memory for. In a very large battle the game can refuse to save, with
-  a message, or leave out orders that are queued with Shift. Save earlier.
-- Maps that are too large for the badge's memory are refused with a message.
+  leaves memory for. In a very large battle the game can leave out orders that
+  are queued with Shift, or, seldom, refuse to save, with a message.
+- The list of skirmish maps shows only the maps that fit in the badge's memory
+  with two players: 49 of the 99 in the Steam edition. With more players some of
+  these are too large as well; the game says so when you press Start. The first
+  time the list is made takes some seconds; then it is kept in `maplist.txt` on
+  the card.
+- Campaign missions that are too large are refused with a message.
   All 50 missions of the two campaigns of the original game are small enough.
   Of the 125 other missions, 8 are too large: five of The Core Contingency,
   the Krogoth Encounter, and two of Battle Tactics.

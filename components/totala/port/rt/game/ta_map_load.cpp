@@ -70,6 +70,8 @@ const unsigned int kSpareUnits = 60;
 // a battle with many kinds of units and sounds takes later.
 const unsigned int kMatchHeap = 3700u << 10;
 const unsigned int kBattleHeap = 2500u << 10;
+// Free in the heap when the player starts a skirmish: 10.9 MB on the badge.
+const unsigned int kMenuHeap = 10800u << 10;
 const int kManyFeatures = 75; // kinds; a map with fewer never had too many pictures
 
 struct FeatureName {
@@ -249,6 +251,17 @@ int __cdecl ta_map_fits_units(const char* path, unsigned int units)
         units = 100;
     unsigned int limit = g_seams.mission->GetGameType() == 1 ? g_game->maxUnitsSetting : g_game->maxUnits_37eec;
     return Fits(BlockNeeded(path), limit, units) && PicturesFit(path);
+}
+
+// 1 when a skirmish of two players can fit on this map. For the list of maps
+// (ta_map_list.cpp), which is kept on the card: so it does not look at the
+// memory that is free at this moment.
+int __cdecl ta_map_listed_fits(const char* path)
+{
+    if (!kFixedBlock)
+        return 1;
+    return Fits(BlockNeeded(path), kLeastLimit, 2 * kLeastLimit)
+           && FeaturePictures(path) + kMatchHeap + kBattleHeap <= kMenuHeap;
 }
 
 // The game calls this once, when it has read the settings.

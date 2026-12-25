@@ -867,3 +867,19 @@ void ta_dir_close(ta_dir *dir)
     free(dir->e);
     free(dir);
 }
+
+int ta_file_replace(const char *from, const char *to)
+{
+    char old_name[TA_PATH_MAX], new_name[TA_PATH_MAX];
+
+    if (ta_path_write(from, old_name, sizeof old_name, 0) != 0 || ta_path_write(to, new_name, sizeof new_name, 0) != 0)
+        return 0;
+    if (rename(old_name, new_name) == 0)
+        return 1;
+    /* Some file systems do not rename onto a file that exists. */
+    unlink(new_name);
+    if (rename(old_name, new_name) == 0)
+        return 1;
+    ta_log("file: cannot rename %s to %s (error %d)", old_name, new_name, errno);
+    return 0;
+}

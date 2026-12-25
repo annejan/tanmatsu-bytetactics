@@ -103,6 +103,12 @@ void ta_dir_close(ta_dir *dir);
 ta_dir *ta_dir_open_dots(const char *pattern);
 int ta_path_match(const char *pattern, const char *name);
 
+/*
+ * Gives a file of the home root another name, in the place of a file that has
+ * that name now. Both are game paths. Returns 1, or 0 when it failed.
+ */
+int ta_file_replace(const char *from, const char *to);
+
 #ifdef __cplusplus
 }
 #endif
