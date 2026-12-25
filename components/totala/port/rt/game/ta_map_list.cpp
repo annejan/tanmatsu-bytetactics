@@ -232,19 +232,20 @@ int __cdecl ta_maps_has(const char* name, const char* path)
     if (!MayBeSkirmish(path))
         return 0;
     TdfFile parser;
-    if (parser.LoadFile(path) == 0 || g_seams.mission->SelectSchema(3, &parser, 0) == 0)
+    if (parser.LoadFile(path) == 0) {
+        s_doubt = true;
+        return 0;
+    }
+    if (g_seams.mission->SelectSchema(3, &parser, 0) == 0)
         return 0;
     char base[256], tnt[256];
     strcpy(base, name);
     StripExtension(base);
     BuildDataPath(tnt, "Maps", base, "TNT");
-    FileHandle* file = HAPI_OpenFileRead(tnt);
-    if (file == nullptr) {
+    int fits = ta_map_listed_fits(tnt);
+    if (fits < 0)
         s_doubt = true;
-        return 0;
-    }
-    HAPI_CloseFile(file);
-    if (!ta_map_listed_fits(tnt))
+    if (fits <= 0)
         return 0;
     int length = (int)strlen(name) + 1;
     s_names = (char*)GameReallocTagged(s_names, "MAP LIST", s_bytes + length);

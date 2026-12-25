@@ -1016,7 +1016,7 @@ at volume 0), all in `host/build/fb`. All runs ended with code 0.
   it: flicker or tearing on the glass. Nobody has looked at the panel yet.
 - The release file of 0.1.3 is 2,248,176 bytes, SHA-256 `02dead73...`.
 
-## Build 6 (2026-12-25), candidate for 0.1.4, not released
+## Build 6 (2026-12-25), version 0.1.4
 
 Three changes, after the comparison with the Kingdoms port:
 
@@ -1044,7 +1044,9 @@ On the badge, silent, by script (`log20.txt` to `log23.txt` in `host/build/fb`; 
 
 - Canal Crossing: 157 to 171 units, saved, saved again over it, loaded in a new run, and
   saved under another name with 142 units. Least free PSRAM 703 KB in the first of these runs.
-- Not tried on the badge: a full card, and a save with 200 or more units.
+- A release build of the same code, before the two corrections below: a battle saved with
+  220 units; the file is complete. A release build writes no `log.txt`.
+- Not tried on the badge: a full card.
 
 On the PC, with the badge's memory sizes:
 
@@ -1056,3 +1058,10 @@ On the PC, with the badge's memory sizes:
 - The five recorded matches are the same, step by step.
 - A file that cannot be made, and a full card: the message appears and the older saved game
   is unchanged.
+
+A second review, of the corrections, found two small faults, both repaired:
+
+- A map whose header could not be read was left out of the kept list for good. Now the list
+  is not kept in that case (`ta_map_listed_fits()` returns -1).
+- In a match, Enter and Escape did not close the message that a game was not saved. The
+  game turns those keys off before it saves; they are turned on again before the message.

@@ -591,7 +591,7 @@ LOW_MEMORY_EDITS = (
      "    for (int z = 0; z < f->footprint.y; z++) {\n        Cell* c = &cell[z * g_game->width];\n"
      "        for (int x = 0; x < f->footprint.x; x++, c++) {\n            if (c->feature != 0xffff && !RemoveFeature(c, 0))"),
     ("src/game/savegame.cpp", ROOM, "        save.games = (int)FindGadgetChecked(entries, \"GAMES\");\n        BuildDataPath(",
-     "        if (!ta_room_for_save()) {\n            ClearSelectedGadget(gadget);\n            return;\n        }\n"
+     "        if (!ta_room_for_save()) {\n            EnableKeyCommands(gadget);\n            ClearSelectedGadget(gadget);\n            return;\n        }\n"
      "        save.games = (int)FindGadgetChecked(entries, \"GAMES\");\n        BuildDataPath("),
     ("src/frontend/options.cpp", ROOM, "        PlaySoundByName(\"Options\", 0);\n        ShowSaveGameScreen();\n",
      "        PlaySoundByName(\"Options\", 0);\n        if (!ta_room_for_save_screen()) {\n"
@@ -662,6 +662,7 @@ LOW_MEMORY_EDITS = (
      "        }\n        file->OpenNamedBox(\"Plotmap\");\n        file->WriteBox(buf, size);\n        delete[] buf;\n", "        }\n"),
     ("src/game/savegame.cpp", SAVE, "        SaveGameFile(g_game->saveName_38c6b, text, host_wall_seconds());\n",
      "        if (!SaveGameFile(g_game->saveName_38c6b, text, host_wall_seconds())) {\n"
+     "            // Enter and Escape must close the message.\n            EnableKeyCommands(gadget);\n"
      "            ta_save_failed();\n            ClearSelectedGadget(gadget);\n            return;\n        }\n"),
     # The badge has no address space to reserve: the block has one size.
     # A match takes 2.4 MB, 22.5 bytes per map cell, 1 KB per tile picture

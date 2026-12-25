@@ -59,6 +59,7 @@ const unsigned int kMatchBytes = 2500000;
 const unsigned int kBytesPerTwoCells = 46;
 const unsigned int kBytesPerUnit = 5000;
 const unsigned int kTooLarge = 0xffffffff;
+const unsigned int kNotRead = 0xfffffffe;
 
 const unsigned int kLeastLimit = 100; // units a player, in kMatchBytes and at the least in a skirmish
 const unsigned int kTableBytes = 10 * (280 + 12);
@@ -101,11 +102,13 @@ unsigned int BlockNeeded(const char* path)
     int head[HEADER_WORDS];
     FileHandle* file = path != nullptr ? HAPI_OpenFileRead(path) : nullptr;
     if (file == nullptr)
-        return kTooLarge;
+        return kNotRead;
     memset(head, 0, sizeof head);
     int got = HAPI_readfromfile(file, head, sizeof head);
     HAPI_CloseFile(file);
-    if (got < (int)sizeof head || head[WIDTH] <= 0 || head[HEIGHT] <= 0 || head[WIDTH] > 0x4000 || head[HEIGHT] > 0x4000
+    if (got < (int)sizeof head)
+        return kNotRead;
+    if (head[WIDTH] <= 0 || head[HEIGHT] <= 0 || head[WIDTH] > 0x4000 || head[HEIGHT] > 0x4000
         || (unsigned int)head[TILE_COUNT] > 0x10000)
         return kTooLarge;
     unsigned int cells = (unsigned int)(head[WIDTH] * head[HEIGHT]);
@@ -225,7 +228,7 @@ void* __cdecl ta_map_tiles(void)
 // unit of ten players, and 12 more.
 static bool Fits(unsigned int needed, unsigned int limit, unsigned int units)
 {
-    if (needed == kTooLarge)
+    if (needed >= kNotRead)
         return false;
     if (limit > kLeastLimit)
         needed += (limit - kLeastLimit) * kTableBytes;
@@ -253,14 +256,18 @@ int __cdecl ta_map_fits_units(const char* path, unsigned int units)
     return Fits(BlockNeeded(path), limit, units) && PicturesFit(path);
 }
 
-// 1 when a skirmish of two players can fit on this map. For the list of maps
+// 1 when a skirmish of two players can fit on this map, -1 when the map could
+// not be read. For the list of maps
 // (ta_map_list.cpp), which is kept on the card: so it does not look at the
 // memory that is free at this moment.
 int __cdecl ta_map_listed_fits(const char* path)
 {
     if (!kFixedBlock)
         return 1;
-    return Fits(BlockNeeded(path), kLeastLimit, 2 * kLeastLimit)
+    unsigned int needed = BlockNeeded(path);
+    if (needed == kNotRead)
+        return -1;
+    return Fits(needed, kLeastLimit, 2 * kLeastLimit)
            && FeaturePictures(path) + kMatchHeap + kBattleHeap <= kMenuHeap;
 }
 
