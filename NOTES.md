@@ -1065,3 +1065,7 @@ A second review, of the corrections, found two small faults, both repaired:
   is not kept in that case (`ta_map_listed_fits()` returns -1).
 - In a match, Enter and Escape did not close the message that a game was not saved. The
   game turns those keys off before it saves; they are turned on again before the message.
+
+The release file of 0.1.4 is 2,252,608 bytes, SHA-256 `95e472de...`, app repository pull
+request 361. On the badge it loaded the battle of 220 units, played on, saved and closed.
+`metadata/LICENSE` was one line behind the copy in the app repository; now they are the same.
