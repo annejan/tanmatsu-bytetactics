@@ -27,6 +27,7 @@
 #include "pax_text.h"
 #include "sdkconfig.h"
 #include "tan_main.h"
+#include "tpk_audio.h"
 #include "tpk_crashlog.h"
 #include "tpk_sdlog.h"
 
@@ -149,6 +150,10 @@ void app_main(void) {
         bsp_device_restart_to_launcher();
         return;
     }
+
+    // The launcher's volume. Read here: the game's thread has its stack in
+    // PSRAM, and must not read the flash. Sym+Vol changes it in the game.
+    tpk_audio_set_volume(tpk_audio_launcher_volume());
 
     if (mount_sd_card() != ESP_OK) {
         if (crashed) {
