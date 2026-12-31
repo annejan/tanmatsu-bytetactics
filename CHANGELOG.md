@@ -16,6 +16,12 @@ Versions before 0.1.5 are described with their
 - The larger picture takes about 0.5 MB more memory. In a very large battle the game
   stops making new units a little sooner, and can refuse a save a little sooner,
   with a message.
+- Repaired: with the larger picture the game could end when you loaded a saved game
+  inside a match, because the memory was in pieces. The match now gets the memory for
+  its picture before it loads. Seen on a PC with the badge's amount of memory.
+- With almost no memory left, the menu in a match, its screens and the text line of
+  Enter ended the game. Now a line of text says that there is not enough memory, and
+  the match goes on.
 - The sound starts at the volume that is set in the launcher. The volume keys
   still change it in the game.
 - Built with ESP-IDF v6.1.1 (was v6.0.2) and tanmatsu-port-kit v0.4.2.

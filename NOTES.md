@@ -323,6 +323,17 @@ Before the first badgelink command: `badge_claim` with
 
 ## Lessons for the skill
 
+- A buffer that is freed and made again after the level is loaded can find no room with
+  megabytes free: the loaded level leaves the heap in pieces. Take the memory for the match's
+  picture before the load and keep it. Test it with the size of the menus and of the game
+  different. Look at the largest free piece, not only at the sum. Source: `ta_screen.cpp`,
+  "Saves with little memory" in build 7. Badge: no (PC with the badge's heap). Belongs:
+  port-game references, the part on memory.
+- To test a save with little memory, take the memory at the moment the program creates the
+  file, after its own check has passed (interpose `open`, `fopen` and `rename`), and give it back
+  at the rename. Then load the result in the same run: here the save was good each time, and the
+  load after it was what failed. Source: `tools/host/army/badgeheap.c`. Badge: no. Belongs:
+  port-game references, the part on tests.
 - A program that a build asks for may not be needed at all. This port's release file
   is the same without the original exe, except for the version, the times and the
   checksums (89 bytes). Rebuild an old release and compare it before a text says that
@@ -1116,6 +1127,11 @@ Not run on the badge yet. Before this version the owner had a very short look ar
   `maplist.txt` stays valid.
 - **The other memory checks** (`ta_room.cpp`) look at the free heap at that moment, so they
   need no change: units, wrecks and saves are refused sooner.
+- **The frames keep their memory** (`ta_screen.cpp`, `ta_frames_reserve()`): the game's own
+  frame and the three of the display get the match's size before the match loads. See "Saves
+  with little memory" below.
+- **The menu in a match asks for room** (`ta_room.cpp`): 320 KB for the menu and the small
+  dialogs of Enter, F1 and TAB, 448 KB for its screens. No room: a line of text.
 - **ESP-IDF v6.1.1.** It was small work: a fresh copy of its PPA driver with the 8-bit input
   of this port (load the table once), and the count of the least free internal RAM. The
   repair in `ppa_core.c` of build 5 is gone, because the new driver has none of that fault.
@@ -1169,17 +1185,57 @@ With `TA_BADGE=1`, 16,496 KB of heap and pictures looked at:
   Sail Away at 800, 0.8 to 0.9 MB each, by their size the buffer that packs a save (see "After
   the review of build 3"); the game goes on without it.
 - On the badge the least free PSRAM so far was 703 KB, during a save at 640x480 (build 6).
-  The same moment at 800x480 would have about 200 KB. The check before a save asks for more
-  than a save takes, so it should refuse in time, but this was not seen on the badge.
+  The same moment at 800x480 would have about 200 KB. That case was made on the PC, see the
+  next part. It was not seen on the badge.
 - The recorded match `pass` gives the same trace at both sizes: the size does not
   change the simulation.
 - `sim_test.sh` with the ordinary PC program: SIMULATION SAME (5 matches). The tests of
-  host_common, host_sdl, render, host_tanmatsu and host_audio pass. `maths_test.sh` and
-  `badge_sim_test.sh` were not run: the game's code changed only in the size and the map check.
+  host_common, host_sdl, render, host_tanmatsu and host_audio pass. `maths_test.sh`:
+  SAME, 20 million rounds. `badge_sim_test.sh`: BADGE SIMULATION SAME, five matches of 1,200
+  ticks with the badge's own library in rvrun.
 
 Not tested: anything on the badge, the other 173 missions at 800x480, a full card, network
 play. The PC scripts now switch on the badge's one quirk: without it a loaded match on Sail
 Away ended when the scouts found no enemy, at both sizes, as version 3.1c does.
+
+### Saves with little memory
+
+The battle of 222 units at 800x480 on the PC with the badge's heap: saved, played on, saved
+again over the same file with little memory (`BH_SAVE_KB` in `tools/host/army/badgeheap.c`
+takes it), loaded in the same match, played on. Then a new start of the program loads the
+file. "Least" is the lowest point while the game saved.
+
+| memory taken after the check | least | saved game | then |
+|---|---|---|---|
+| none | 664 KB | 248 KB, whole | loads, plays on |
+| to 980 KB at the start of the save | 318 KB | 695 KB, whole | loads, plays on |
+| to 880 KB | 219 KB | 692 KB, whole | loads, plays on |
+| to 780 KB | 121 KB | 695 KB, whole | loads, plays on |
+| to 730 KB | 70 KB | 689 KB, whole | loads, plays on |
+
+The larger files are not packed: the buffer to pack the units did not fit, and the game
+does without it. A save took about 0.7 MB.
+
+With 300, 200, 100 and 50 KB free before Enter in the Save screen, the check refuses each
+time (it wants about 0.9 MB), the old file stays as it was and the match goes on. The same
+with that memory gone before the menu opens: the menu, or a screen of it, does not open.
+
+Two faults came out of it, both repaired:
+
+- **The game ended when it loaded that save inside the match**: "no room for 384056 bytes",
+  with 3.1 MB free. The game freed its frame of 640x480 after the load and asked for one of
+  800x480, when the loaded match had left no such piece. It came once in the five runs with
+  a save that was not packed. After such a load in another run the largest piece was 360 KB.
+  At 640x480 the menus and the match have one size, so the frames were never freed there.
+- **The menu ended the game** with 200 KB free or less, and Load Game from it with 300 KB.
+  Normal play did not come near that: new units stop at 1.5 MB free, wrecks at 1.3 MB. It was
+  so at 640x480 too, by the code.
+
+After the repair all twelve cases end with exit 0, and so do two at 640x480. While a match loads,
+the least free heap is about 0.2 MB lower than before, because the frames are large already:
+1.8 to 2.0 MB in this battle. The line of text of the refused menu was not looked at in a picture:
+the picture for the test needs memory too. Not guarded: the build menus at the side, which
+the game loads when a unit is selected.
 
 ### To measure on the badge
 
