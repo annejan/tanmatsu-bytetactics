@@ -18,14 +18,15 @@ side. Its only entry points are ta_game_entry and ta_game_init_table; what
 neither of them reaches is left out. It needs the native side (host_*,
 tacrt_*, ta_*), the C library and libgcc: needs.txt lists the names.
 Environment: TA_TARGET, "pc" (default) or "badge".
-TA_BADGE, "1" gives the PC build the badge's memory sizes too (overlay.py).
+TA_BADGE, "1" gives the PC build the badge's memory sizes too (overlay.py), and
+the two sizes of the picture that the badge offers.
 TA_HARNESS, "0" builds without the fork's test harness (src/harness), "1"
 with it. Default: 1 on the PC, 0 on the badge, where it does not fit.
 TA_NO_IRAM=1 leaves the functions of internal_code.txt in flash.
 TA_OPT, the badge's optimisation outside the folders in HOT (default -O2).
- TA_EXE, the original TotalA.exe 3.1c (default: the Steam
-install). The link step reads the places of assembly entry points from it.
-Nothing of it goes into the program.
+TA_EXE, the original TotalA.exe 3.1c (default: the Steam install). Optional:
+with it the link step checks the fork's list of static initialisers against
+the original's. Nothing of it goes into the program.
 RISCV_GCC, the badge's C compiler (default: the newest under
 ~/.espressif/tools/riscv32-esp-elf). It links the object; clang compiles it.
 TA_CHECK_WALK, "1": a walk over the units that leaves one out ends the program
@@ -83,6 +84,8 @@ NATIVE = (
     "-m32 -std=gnu11 -O2 -g -fno-pie -mstackrealign -Wall -Wextra -D_GNU_SOURCE -D_REENTRANT "
     f"-I{TA}/port -I{TA}/port/host_common -I{TA}/port/host_audio -I{TA}/port/host_sdl -I{TA}/crt/src "
     f"-iquote {SRC}/interfaces -iquote {SRC} -I/usr/include/SDL2")
+if os.environ.get("TA_BADGE") == "1":
+    NATIVE += " -DTA_PANEL_SIZES"
 LIBS = "-l:libSDL2-2.0.so.0 -lz -lm -lpthread -ldl"
 
 # The badge. The CPU loads and stores misaligned words and floats in hardware:
@@ -146,7 +149,7 @@ def main() -> None:
          f"target = {RV_TARGET if BADGE else TARGET}", f"game = {GAME_COMMON}",
          f"gamecc = {RV_CC if BADGE else GAME_CC}", f"bxcc = {RV_CC if BADGE else BITEXACT_CC}",
          f"cxx = {CXX}", f"native = {NATIVE}", f"libs = {LIBS}", f"python = {PYTHON}",
-         f"fork = {FORK}", f"exe = {EXE}", "",
+         f"fork = {FORK}", "exe = " + (f'--exe "{EXE}"' if Path(EXE).is_file() else ""), "",
          "rule gamecxx",
          "  command = clang++ $target $gamecc $game $cxx $extra -MD -MF $out.d -c $in -o $out",
          "  depfile = $out.d", "  deps = gcc", "  description = game $in", "",
@@ -163,7 +166,7 @@ def main() -> None:
          f"python3 -I {ROOT}/tools/host/halve_sincos.py $out.full $out", "  description = bitexact tables", "",
          "rule extra",
          f"  command = $python {ROOT}/tools/host/elf_link.py extra-data --fork $fork --objects $list "
-         "--exe \"$exe\" --out $out",
+         "$exe --out $out",
          "  description = globals that no source defines", "",
          "rule names",
          f"  command = llvm-nm --defined-only --extern-only --format=just-symbols $in | grep -v ':$$' | "
@@ -171,7 +174,7 @@ def main() -> None:
          "  description = native names", "",
          "rule prep",
          f"  command = $python {ROOT}/tools/host/elf_link.py prep --fork $fork --objects $list "
-         "--natives $natives --exe \"$exe\" --out $dir",
+         "--natives $natives $exe --out $dir",
          "  description = repair names for the link", "",
          "rule link",
          "  command = gcc -m32 -no-pie -o $out $in @$rsp -Wl,--gc-sections -Wl,-Map=$out.map $libs",
