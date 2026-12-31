@@ -19,11 +19,19 @@
  *               the second BH_LATER_S. For a limit of the game, for example the
  *               capacity of its pool of effects.
  *
+ *   BH_SAVE_KB  the bytes free that are left when the game makes the file of a
+ *               saved game: after its check whether there is room. BH_SAVE_N:
+ *               at which one, 1 is the first. What was taken comes back when
+ *               the game removes or renames that file, or after 10 s.
+ *
  * build.sh builds it from the allocator's source in the ESP-IDF tree.
  */
 #define _GNU_SOURCE
 #include <link.h>
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,6 +143,91 @@ void *realloc(void *old, size_t n)
     return p;
 }
 
+/* BH_SAVE_KB: a chain of the pieces that were taken. */
+static void *held;
+static unsigned held_at, now_s;
+static int save_least_shown;
+
+static void give_back(void)
+{
+    while (held != NULL) {
+        void *next = *(void **)held;
+        give(held);
+        held = next;
+    }
+}
+
+static void saving(const char *path)
+{
+    static int seen;
+    const char *left = getenv("BH_SAVE_KB"), *which = getenv("BH_SAVE_N");
+    const char *name = path != NULL ? strrchr(path, '/') : NULL;
+
+    if (heap == NULL || left == NULL || name == NULL || strcasecmp(name, "/saving.tmp") != 0)
+        return;
+    if (++seen != (which != NULL ? atoi(which) : 1))
+        return;
+    fprintf(stderr, "heap: a save begins with %zu bytes free\n", freed);
+    while (freed > (size_t)atoi(left) * 1024) {
+        void *p = take(4096);
+        if (p == NULL)
+            break;
+        *(void **)p = held;
+        held = p;
+    }
+    held_at = now_s;
+    least = freed;
+    save_least_shown = 1;
+    fprintf(stderr, "heap: now %zu bytes free\n", freed);
+}
+
+static void saved(void)
+{
+    if (!save_least_shown)
+        return;
+    save_least_shown = 0;
+    fprintf(stderr, "heap: the least while saving was %zu bytes, %zu failed so far\n", least, failed);
+    give_back();
+}
+
+int open(const char *path, int flags, ...)
+{
+    static int (*real)(const char *, int, ...);
+    va_list more;
+    int mode = 0;
+
+    va_start(more, flags);
+    if (flags & O_CREAT) {
+        mode = va_arg(more, int);
+        saving(path);
+    }
+    va_end(more);
+    if (real == NULL)
+        real = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+    return real(path, flags, mode);
+}
+
+FILE *fopen(const char *path, const char *how)
+{
+    static FILE *(*real)(const char *, const char *);
+
+    if (how[0] == 'w')
+        saving(path);
+    if (real == NULL)
+        real = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen");
+    return real(path, how);
+}
+
+int rename(const char *from, const char *to)
+{
+    static int (*real)(const char *, const char *);
+
+    saved();
+    if (real == NULL)
+        real = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "rename");
+    return real(from, to);
+}
+
 /* What the port asks for on the badge (tacrt_heap_free), found with dlsym. */
 size_t ta_test_heap_free(void)
 {
@@ -175,6 +268,9 @@ static void *report(void *arg)
         struct timespec second = { 1, 0 };
 
         nanosleep(&second, NULL);
+        now_s = s;
+        if (save_least_shown && s > held_at + 10)
+            saved();
         if (at != 0 && s == at && getenv("BH_POKE") != NULL) {
             char *value;
             unsigned long where = strtoul(getenv("BH_POKE"), &value, 16);
