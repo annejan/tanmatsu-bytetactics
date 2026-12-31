@@ -270,7 +270,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 6.0.2
+    version: 6.1.1
   nicolaielectronics/bmi270:
     component_hash: 4eba2761d6fc2ea032c3e5321e594680f0a47a53ae76323a129628e16af38a0c
     dependencies: []
@@ -388,6 +388,6 @@ direct_dependencies:
 - espressif/zlib
 - idf
 - robotman2412/pax-gfx
-manifest_hash: 9e3bd7af20b5869e5fefca23001ad283a982ed5a9fd3d531d1f8a0f154c0e6e4
+manifest_hash: de289bb968fbf02fdfbfc57c5f14540e572b4ab028b5c419052a6948a2128af2
 target: esp32p4
 version: 3.0.0

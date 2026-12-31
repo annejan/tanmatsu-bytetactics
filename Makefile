@@ -43,7 +43,7 @@ VARIANT_SDKCONFIG := $(VARIANT_SDKCONFIG);sdkconfigs/cache512
 else ifneq ($(CACHE), 256)
 $(error "CACHE is 256 (the default) or 512")
 endif
-IDF_VERSION ?= v6.0.2
+IDF_VERSION ?= v6.1.1
 BUILD ?= build/$(DEVICE)$(VARIANT)
 SDKCONFIG_DEFAULTS ?= sdkconfigs/general;sdkconfigs/$(DEVICE)$(VARIANT_SDKCONFIG)
 SDKCONFIG ?= sdkconfig_$(DEVICE)$(VARIANT)
