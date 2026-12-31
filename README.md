@@ -17,8 +17,13 @@ game. See [Licence](#licence).
 An early version, first played on a Tanmatsu on 2026-12-23.
 
 - The menus, a skirmish on a small map and the sound effects work.
-- The picture is 640x480, in the middle of the screen. In that skirmish it
-  ran at about 23 to 33 pictures a second.
+- A match is 800x480, the whole screen. The menus are 640x480, in the middle of
+  the screen. You can go back to 640x480 for a match: see
+  [Size of the picture](#size-of-the-picture).
+- **All speeds in this list were measured at 640x480.** At 800x480 a match was
+  played by hand on the badge and felt good, but its speed is not measured yet.
+  The picture has a quarter more pixels.
+- That first skirmish ran at about 23 to 33 pictures a second.
 - Not there yet: movies, network play.
 - A match with 140 units runs at full speed and about 35 pictures a second. In
   a battle of about 200 units the match keeps its speed, or nearly, but there
@@ -62,6 +67,24 @@ Without them it plays no music.
 
 The game writes its settings and saved games to the same folder.
 
+## Size of the picture
+
+Since version 0.1.5 a new installation plays matches at 800x480. To choose:
+**Single**, **Options**, **Visuals**, then the slider **Screen Size**, and
+**OK**. It has two places, 640x480 and 800x480. **Restore Default** on that
+screen sets 800x480. The slider is not there while a match runs.
+
+**An update does not change your size.** The game writes the size to
+`settings.ini` at its first start, so if you played an older version you keep
+640x480 until you move the slider.
+
+A saved game does not hold the size: one that was saved at 640x480 loads at
+800x480, and the other way round (tested on a PC).
+
+The larger picture takes about 0.5 MB more memory. So in a very large battle
+the game stops making new units a little sooner, and can refuse to save a
+little sooner, with a message.
+
 ## Controls
 
 A USB mouse is the best way to play. A USB keyboard works too.
@@ -76,7 +99,7 @@ A USB mouse is the best way to play. A USB keyboard works too.
 | F1 to F6, Fn + F1 to F6 | F1 to F6, F7 to F12 (F2: the game menu) |
 | Fn + P | Pause |
 | Fn + Backspace, Fn + Tab | Delete, Insert |
-| Volume keys | speaker volume |
+| Volume keys | volume; the app starts at the volume that is set in the launcher |
 | Power button | leave the app, without saving |
 
 The other keys are the game's own. The orders for the selected units: A
@@ -91,11 +114,9 @@ A loaded game starts paused: press Pause (Fn + P).
 You do not have to build it: the app is in the badge's app repository, and
 the binary is with each [release](https://github.com/annejan/tanmatsu-bytetactics/releases).
 
-The build needs the original `TotalA.exe`
-3.1c, from the Steam edition: it reads the places of some names from it. You
-also need:
+You need:
 
-- ESP-IDF v6.0.2, installed for the ESP32-P4 (this includes its RISC-V GCC)
+- ESP-IDF v6.1.1, installed for the ESP32-P4 (this includes its RISC-V GCC)
 - clang and LLVM tools with a RISC-V target (tested with 23.1.8), and ninja
 - a GCC that can build 32-bit x86 programs (`-m32`), and the SDL2 headers
 - Python 3 with `venv`; the steps below put `capstone` and `pefile` in
@@ -108,7 +129,7 @@ cd tanmatsu-bytetactics
 python3 -m venv host/build/venv
 host/build/venv/bin/pip install capstone pefile
 echo /path/to/esp-idf > .IDF_PATH   # the folder that has export.sh
-export TA_EXE="/path/to/Total Annihilation/TotalA.exe"
+echo ~/.espressif > .IDF_TOOLS_PATH # the folder that has python_env/idf6.1_*
 make build DEVICE=tanmatsu      # build/tanmatsu/application.bin
 # Get the badgelink tool, once. Its installer needs a command "python".
 PATH="$PWD/host/build/venv/bin:$PATH" make badgelink
@@ -117,7 +138,13 @@ make run DEVICE=tanmatsu
 ```
 
 The steps up to `make badgelink` were run in a fresh clone on 2026-12-23, on
-the author's Linux machine. No other machine has tried them.
+the author's Linux machine, with ESP-IDF v6.0.2 and the original `TotalA.exe`.
+Since then the build does without that file, and uses ESP-IDF v6.1.1; this was
+not tried in a fresh clone. No other machine has tried any of it.
+
+If you have `TotalA.exe` 3.1c of the Steam edition, `export TA_EXE=<its path>`
+makes the build compare the start values of the variables with it. The result
+is the same.
 
 The app writes a log to `/sd/totala/log.txt`.
 
@@ -130,9 +157,12 @@ tools/host/gen_build.py && ninja -C host/build/pc
 host/build/pc/totala
 ```
 
-This needs `TA_EXE` and `host/build/venv` as above, and the 32-bit SDL2 and
+This needs `host/build/venv` as above, and the 32-bit SDL2 and
 zlib libraries. The program looks for the game in Steam's usual folder;
 `TA_DATA_DIR` names another one.
+
+`TA_BADGE=1 TA_OUT=$PWD/host/build/badge tools/host/gen_build.py` makes a
+program with the badge's memory sizes and its two picture sizes.
 
 ## How it works
 
@@ -150,7 +180,8 @@ zlib libraries. The program looks for the game in Steam's usual folder;
 - `tools/host/sim_test.sh` replays five matches and compares the state of the
   game at every tick with a build that uses the original assembly.
 
-[NOTES.md](NOTES.md) has the decisions and the measurements.
+[NOTES.md](NOTES.md) has the decisions and the measurements,
+[CHANGELOG.md](CHANGELOG.md) what changed in each version.
 
 ## Licence
 
