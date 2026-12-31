@@ -22,5 +22,5 @@ Versions before 0.1.5 are described with their
 - The build no longer needs the original `TotalA.exe`.
 
 Not measured yet: the number of pictures a second at 800x480. A match at that size
-was played by hand on the badge with version 0.1.4, and felt good. Version 0.1.5
+was played by hand on the badge before this version, and felt good. Version 0.1.5
 itself was tested on a PC only so far.

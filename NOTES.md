@@ -323,6 +323,30 @@ Before the first badgelink command: `badge_claim` with
 
 ## Lessons for the skill
 
+- A program that a build asks for may not be needed at all. This port's release file
+  is the same without the original exe, except for the version, the times and the
+  checksums (89 bytes). Rebuild an old release and compare it before a text says that
+  CI cannot build something. Source: tools/host/gen_build.py (86ed2d2). Badge: no.
+  Belongs: port-game references/release.md.
+- ESP-IDF v6.1.1's own PPA driver has no longer the fault by which a job that comes in
+  while the interrupt ends the last one can stay in the queue: it has a `busy` flag that
+  changes under the engine's lock. A project with a repaired copy of v6.0.2's
+  `ppa_core.c` can drop that repair and keep only its 8-bit input. Source: v6.1.1
+  components/esp_driver_ppa/src/ppa_core.c; 944363d; test_ppa.c runs it in every order
+  of two cores. Badge: no. Belongs: port-game references/scaffold/size-and-make.md.
+- A new default does not reach a player whose settings file already has the old one,
+  and an engine that writes all its settings at the first start gives every player such
+  a file. Say in the changelog where to change it. Source: CHANGELOG.md, 0.1.5.
+  Badge: no. Belongs: port-game references/release.md.
+- A wider picture costs more than its frames: this engine also sizes a cache by the
+  picture. Count each allocation that depends on the size, and give the memory checks
+  that were tuned at the old size the difference. Source:
+  components/totala/port/rt/game/ta_map_load.cpp, LargerPicture() (61f3064). Badge: no.
+  Belongs: port-game references/storage-memory.md.
+- To compare two settings by their frame rate, load one saved battle in both runs, with
+  a settings folder for each run. A battle made by typed cheat codes is another one in
+  each run. Source: build 7 below. Badge: no. Belongs: port-game
+  references/playtest.md, "Unattended runs".
 - Two crashes that both read "`Illegal instruction` on core 1 in `IDLE1`" have
   different causes. That line only says that an assert fired there: look up the
   stack addresses in the ELF.
@@ -686,8 +710,8 @@ Look at the radar in a slow battle: it is recorded less often there.
 ## Version 0.1.0 on the badge, armies by script (2026-12-24)
 
 Release 0.1.0 is tag `v0.1.0`; app repository pull request 352, merged. Its
-binary is built on the PC: the link step needs the original `TotalA.exe`, so
-GitHub Actions cannot build it.
+binary is built on the PC: the link step needed the original `TotalA.exe`, so
+GitHub Actions could not build it. (Not so any more: see build 7.)
 
 Runs of build 2 with `+ARM* 0` and `+COR* 1` typed by a script, Canal
 Crossing, no sound:
@@ -1069,3 +1093,96 @@ A second review, of the corrections, found two small faults, both repaired:
 The release file of 0.1.4 is 2,252,608 bytes, SHA-256 `95e472de...`, app repository pull
 request 361. On the badge it loaded the battle of 220 units, played on, saved and closed.
 `metadata/LICENSE` was one line behind the copy in the app repository; now they are the same.
+
+## Build 7 (2026-12-31), version 0.1.5
+
+Not run on the badge yet. The owner played a match at 800x480 by hand, before this version, and
+decided that it becomes the standard. No frame rate was measured there.
+
+### Decisions
+
+- **800x480 is the default of a match** (`overlay.py`, reason `WIDE`): the first start and
+  both places where Restore Default sets a size. A `settings.ini` with a size keeps it. The
+  game writes that file at the first start, so players of older versions keep 640x480 until
+  they move the slider (Single, Options, Visuals, Screen Size). No change behind their back:
+  the port cannot see whether they chose it.
+- **The menus stay at 640x480**: their pictures are that size.
+- **The map check counts the larger picture**: 507 KB, by arithmetic from four frames and the
+  cache of the units' pictures. The check at Start counts it: at most about 4.1 MB of pictures
+  for a map, was 4.6 MB. Of all 275 maps and missions of the Steam edition ten have large
+  pictures: three of 780 to 2,220 KB and seven of 9,250 KB and more. So no map or mission is
+  refused that was not refused before. The list of maps does not count it, and a kept
+  `maplist.txt` stays valid.
+- **The other memory checks** (`ta_room.cpp`) look at the free heap at that moment, so they
+  need no change: units, wrecks and saves are refused sooner.
+- **ESP-IDF v6.1.1.** It was small work: a fresh copy of its PPA driver with the 8-bit input
+  of this port (load the table once), and the count of the least free internal RAM. The
+  repair in `ppa_core.c` of build 5 is gone, because the new driver has none of that fault.
+- **Port kit v0.4.2**, and the sound starts at the launcher's volume, read in `app_main()`.
+- **`TotalA.exe` is not needed for the build.** The files with labels for its addresses are
+  not in the build. Without it, the source of 0.1.4 gives the released file but for 89 bytes:
+  version, times, checksums. `TA_EXE` still turns on the check of the start values.
+
+### Sizes
+
+| release build | 0.1.4 | 0.1.5 |
+|---|---|---|
+| `application.bin` | 2,252,608 bytes | 2,272,576 bytes |
+| code in internal RAM (`.iram0.text`) | 133,024 bytes | 134,942 bytes |
+| static data in internal RAM (`.dram0`, `.dram1`) | 49,264 bytes | 49,176 bytes |
+| static PSRAM | 193,000 bytes | 193,000 bytes |
+
+Another port lost about 11 KB of internal RAM to v6.1.1 while running. With the 1.8 KB
+above, the least free internal RAM should be about 176 KB in the big battle and about
+140 KB with music (build 5: 189,227 and 152,899 bytes). 120 KB is the limit. By arithmetic.
+
+### Tested on the PC
+
+With `TA_BADGE=1`, 16,496 KB of heap and pictures looked at:
+
+- First start without `settings.ini`: 800x480 in the file, menus at 640x480.
+- The slider: 640x480 is kept after OK, Restore Default brings 800x480 back.
+- A skirmish, the first Arm and the first Core mission: bars at the top and bottom to the
+  right edge, side panel, minimap, build menu and a building placed, scrolling at all four
+  edges.
+- In a match: Save, Load, Options with its four pages, Help, Briefing, Exit and its question.
+  They open whole and their buttons work. Those in the middle are 80 pixels further to the
+  right, so scripts need other clicks (`campaign.py`, `--640` for the old ones).
+- A mission won, the next one, a mission lost, the main menu and another mission.
+- Saved and loaded at 800; saved at 640 and loaded at 800; saved at 800 and loaded at 640;
+  each played on, saved and loaded again.
+- The first Arm mission with the same steps: 5,608 KB least free heap at 640, 5,096 KB at
+  800, so 512 KB less.
+- Three waves of every unit type in 84 s, then a save and a load in the same match. All
+  exit 0, all saves and loads complete:
+
+  | map | most units in the log, 640 / 800 | least heap free, 640 | least heap free, 800 |
+  |---|---|---|---|
+  | Canal Crossing | 296 / 272 | 1,125 KB | 776 KB |
+  | Sail Away | 250 / 247 | 762 KB | 995 KB |
+  | Metal Gridlock | 250 / 248 | 2,016 KB | 1,506 KB |
+  | Brain Coral | 324 / 325 | 1,281 KB | 755 KB |
+
+  The battles differ from run to run. On Canal Crossing at 800 the game refused some units
+  while there were 222 to 251, as it should. Failed allocations: one in Canal Crossing at both sizes and one in
+  Sail Away at 800, 0.8 to 0.9 MB each, by their size the buffer that packs a save (see "After
+  the review of build 3"); the game goes on without it.
+- On the badge the least free PSRAM so far was 703 KB, during a save at 640x480 (build 6).
+  The same moment at 800x480 would have about 200 KB. The check before a save asks for more
+  than a save takes, so it should refuse in time, but this was not seen on the badge.
+- The recorded match `pass` gives the same trace at both sizes: the size does not
+  change the simulation.
+- `sim_test.sh` with the ordinary PC program: SIMULATION SAME (5 matches). The tests of
+  host_common, host_sdl, render, host_tanmatsu and host_audio pass. `maths_test.sh` and
+  `badge_sim_test.sh` were not run: the game's code changed only in the size and the map check.
+
+Not tested: anything on the badge, the other 173 missions at 800x480, a full card, network
+play. The PC scripts now switch on the badge's one quirk: without it a loaded match on Sail
+Away ended when the scouts found no enemy, at both sizes, as version 3.1c does.
+
+### To measure on the badge
+
+1. The same saved battle of 222 units at 640x480 and at 800x480: pictures a second at equal
+   numbers of units (`time:` lines). The README's speeds are from 640x480.
+2. The least free PSRAM and internal RAM in the `alive` lines of both.
+3. The sound at the launcher's volume, by ear.
