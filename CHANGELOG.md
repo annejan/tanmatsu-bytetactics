@@ -21,6 +21,6 @@ Versions before 0.1.5 are described with their
 - Built with ESP-IDF v6.1.1 (was v6.0.2) and tanmatsu-port-kit v0.4.2.
 - The build no longer needs the original `TotalA.exe`.
 
-Not measured yet: the number of pictures a second at 800x480. A match at that size
-was played by hand on the badge before this version, and felt good. Version 0.1.5
-itself was tested on a PC only so far.
+Not measured yet: the number of pictures a second at 800x480. On the badge there was
+only a short look around at that size, without a battle, before this version.
+Version 0.1.5 itself was tested on a PC only so far.

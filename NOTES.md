@@ -1096,8 +1096,9 @@ request 361. On the badge it loaded the battle of 220 units, played on, saved an
 
 ## Build 7 (2026-12-31), version 0.1.5
 
-Not run on the badge yet. The owner played a match at 800x480 by hand, before this version, and
-decided that it becomes the standard. No frame rate was measured there.
+Not run on the badge yet. Before this version the owner had a very short look around at
+800x480 on the badge, without a real battle. No frame rate was measured there. Whether
+800x480 stays the default is decided by the measured battle on the badge.
 
 ### Decisions
 

@@ -20,9 +20,9 @@ An early version, first played on a Tanmatsu on 2026-12-23.
 - A match is 800x480, the whole screen. The menus are 640x480, in the middle of
   the screen. You can go back to 640x480 for a match: see
   [Size of the picture](#size-of-the-picture).
-- **All speeds in this list were measured at 640x480.** At 800x480 a match was
-  played by hand on the badge and felt good, but its speed is not measured yet.
-  The picture has a quarter more pixels.
+- **All speeds in this list were measured at 640x480.** At 800x480
+  there was only a short look around on the badge, without a battle. Its speed
+  is not measured yet. The picture has a quarter more pixels.
 - That first skirmish ran at about 23 to 33 pictures a second.
 - Not there yet: movies, network play.
 - A match with 140 units runs at full speed and about 35 pictures a second. In
