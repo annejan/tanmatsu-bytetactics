@@ -193,11 +193,59 @@ static int screen_put(int x, int y, const unsigned char *from, int pitch, int wi
     return 1;
 }
 
+/*
+ * The memory of the three frames stays with them. When a match has another size
+ * than the menus, the game changes the size after the match is loaded. On the
+ * badge the heap is in pieces then: 3 MB free, and no 384,000 bytes in one.
+ */
+static struct {
+    unsigned char *bytes;
+    size_t size;
+    int used;
+} g_kept[3];
+static size_t g_kept_least; /* ta_frames_reserve() */
+
+static unsigned char *frame_take(size_t size)
+{
+    int i, found = -1;
+
+    for (i = 0; i < 3; i++) {
+        if (!g_kept[i].used && (found < 0 || (g_kept[i].size >= size && g_kept[found].size < size))) {
+            found = i;
+        }
+    }
+    if (found < 0) {
+        return NULL;
+    }
+    if (g_kept[found].size < size) {
+        free(g_kept[found].bytes);
+        g_kept[found].size = size > g_kept_least ? size : g_kept_least;
+        g_kept[found].bytes = malloc(g_kept[found].size);
+        if (g_kept[found].bytes == NULL) {
+            g_kept[found].size = 0;
+            return NULL;
+        }
+    }
+    g_kept[found].used = 1;
+    return g_kept[found].bytes;
+}
+
+static void frame_give(const unsigned char *frame)
+{
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        if (frame != NULL && g_kept[i].bytes == frame) {
+            g_kept[i].used = 0;
+        }
+    }
+}
+
 static void screen_resize(int width, int height)
 {
     if (width != g_screen_width || height != g_screen_height || g_screen == NULL) {
-        free(g_screen);
-        g_screen = malloc((size_t)width * (size_t)height);
+        frame_give(g_screen);
+        g_screen = frame_take((size_t)width * (size_t)height);
         g_screen_width = g_screen != NULL ? width : 0;
         g_screen_height = g_screen != NULL ? height : 0;
     }
@@ -248,8 +296,8 @@ static void colours_rebuild(void)
 static void dd_free(void)
 {
     /* The picture stays on the monitor. */
-    free(g_back);
-    free(g_spare);
+    frame_give(g_back);
+    frame_give(g_spare);
     g_back = NULL;
     g_spare = NULL;
     g_writers = 0;
@@ -499,8 +547,16 @@ int host_display_mode_set(int width, int height, int flags, const unsigned char 
                 screen_resize(width, height);
             }
             if (!primary_only) {
-                g_back = frame_alloc(width, height);
-                g_spare = frame_alloc(width, height);
+                size_t size = (size_t)width * (size_t)height;
+
+                g_back = frame_take(size);
+                g_spare = frame_take(size);
+                if (g_back != NULL) {
+                    memset(g_back, 0, size);
+                }
+                if (g_spare != NULL) {
+                    memset(g_spare, 0, size);
+                }
             }
             if (g_screen == NULL || (!primary_only && g_back == NULL)) {
                 dd_free();
@@ -520,6 +576,35 @@ int host_display_mode_set(int width, int height, int flags, const unsigned char 
     unlock_all();
     ta_video_poke();
     return result;
+}
+
+void ta_frames_reserve(int width, int height)
+{
+    unsigned char **frames[3] = { &g_screen, &g_back, &g_spare };
+    int i, k;
+
+    lock_all();
+    g_kept_least = (size_t)width * (size_t)height;
+    for (i = 0; i < 3; i++) {
+        size_t size = g_kept_least;
+        size_t now = (size_t)g_screen_width * (size_t)g_screen_height;
+        unsigned char *bytes;
+
+        if (g_kept[i].used && size < now) {
+            size = now;
+        }
+        if (g_kept[i].size == size || (bytes = realloc(g_kept[i].bytes, size)) == NULL) {
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            if (g_kept[i].used && *frames[k] == g_kept[i].bytes) {
+                *frames[k] = bytes;
+            }
+        }
+        g_kept[i].bytes = bytes;
+        g_kept[i].size = size;
+    }
+    unlock_all();
 }
 
 void host_display_close(void)

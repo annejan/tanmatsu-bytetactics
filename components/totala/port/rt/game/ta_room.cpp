@@ -27,9 +27,12 @@
 // No room: the order is left out. The orders that the game makes itself, and
 // those that replace the list of a unit, do not ask.
 //
-// ta_room_for_menu() is called before the in-game menu opens. A screen takes
-// memory, and the player must always be able to open this one, so the sounds
-// that do not play are freed first.
+// ta_room_for_menu() is asked before the in-game menu opens or one of the small
+// dialogs of the keys (Enter, F1, TAB), and
+// ta_room_for_screen() before one of its screens does, except Save Game. The
+// sounds that do not play are freed first: the player must be able to open the
+// menu. No room even so: a line of text, and the match goes on. The game ended
+// there before.
 //
 // ta_room_for_save_screen() is asked before the Save Game screen opens, and
 // ta_room_for_save() before the match is saved. The game builds the units of a
@@ -99,10 +102,16 @@ const unsigned int kSaveForRest = 256u << 10;
 const unsigned int kHeapForScreen = 448u << 10;
 const unsigned int kPieceForScreen = 224u << 10;
 
+// The in-game menu took 172 KB, and its screen to leave the match opens on it.
+const unsigned int kHeapForMenu = 320u << 10;
+const unsigned int kPieceForMenu = 128u << 10;
+
 const unsigned int kHeapForPicture = 1024u << 10;
 
 char s_noSave[] = "There is not enough free memory to save this game now. Try again when there are fewer units.";
 char s_noSaveLine[] = "Not enough free memory to save. Try with fewer units."; // 63 characters at most
+
+char s_noScreenLine[] = "Not enough free memory for this. Try with fewer units.";
 
 char s_notSaved[] = "The game could not be saved. Is the memory card full?";
 char s_notSavedLine[] = "Not saved. Is the memory card full?";
@@ -166,6 +175,17 @@ bool SaveFits(unsigned int need, unsigned int more)
     return fits;
 }
 
+// Room for the menu or one of its screens. No room: the line of text.
+int ScreenFits(unsigned int heap, unsigned int piece)
+{
+    if (tacrt_heap_free() < heap || !tacrt_heap_has(piece))
+        ta_sound_free_silent();
+    if (tacrt_heap_free() >= heap && tacrt_heap_has(piece))
+        return 1;
+    AddMessage(s_noScreenLine, 2, 0, 10);
+    return 0;
+}
+
 void Refuse(const char* what)
 {
     if (s_refused++ % 50 == 0)
@@ -215,11 +235,21 @@ int __cdecl ta_room_for_order(void)
     return 0;
 }
 
-void __cdecl ta_room_for_menu(void)
+// 1 when the in-game menu can open.
+int __cdecl ta_room_for_menu(void)
 {
     if (tacrt_heap_free() < 2 * kHeapForUnit)
         ta_sound_free_silent();
     Log("the menu");
+    return ScreenFits(kHeapForMenu, kPieceForMenu);
+}
+
+// 1 when one of its screens can open: Load Game, Options, Help, the briefing or the settings.
+int __cdecl ta_room_for_screen(void)
+{
+    if (g_game->mode_391f1 != 6)
+        return 1;
+    return ScreenFits(kHeapForScreen, kPieceForScreen);
 }
 
 // 1 when the Save Game screen can open and the match can be saved from it.

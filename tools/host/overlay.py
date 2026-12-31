@@ -35,6 +35,7 @@ MAP_PARTS = "the map file without its tile pictures (port/rt/game/ta_map_load.cp
 FEATURE_FILES = "feature definitions stay on the card (port/rt/game/ta_feature_tdf.cpp)"
 MATCH = "the start of a match (port/rt/game/ta_match_start.cpp)"
 LOW_MEMORY = "sizes for the badge's memory"
+KEEP_FRAME = "a match gets the memory of its frame before it loads (port/rt/game/ta_screen.cpp)"
 WIDE = "a match fills the badge's panel, 800x480, unless the settings have a size"
 FRAMES = "pictures change hands by pointer (port/host_sdl/ta_frames.c)"
 WALK = "only the units that exist are looked at (port/rt/ta_walk.h)"
@@ -598,7 +599,28 @@ LOW_MEMORY_EDITS = (
      "        PlaySoundByName(\"Options\", 0);\n        if (!ta_room_for_save_screen()) {\n"
      "            ClearSelectedGadget(gui);\n            return;\n        }\n        ShowSaveGameScreen();\n"),
     ("src/frontend/options.cpp", ROOM, "    Layer* layer = LoadGuiLayer(&g_game->gui, \"ARMOPT.GUI\", 0x800);\n",
-     "    ta_room_for_menu();\n    Layer* layer = LoadGuiLayer(&g_game->gui, \"ARMOPT.GUI\", 0x800);\n"),
+     "    if (!ta_room_for_menu()) {\n        g_game->ordersPanelFlags_37ebe.b0 = 0;\n        return;\n    }\n"
+     "    Layer* layer = LoadGuiLayer(&g_game->gui, \"ARMOPT.GUI\", 0x800);\n"),
+    # The dialogs that a key opens: the text line, what a unit is, and the one of TAB.
+    ("src/ingame/game_dialogs.cpp", ROOM,
+     "    int multi = (g_game->lobbyUiDirtyFlags & 0x100)\n",
+     "    if (!ta_room_for_menu())\n        return;\n    int multi = (g_game->lobbyUiDirtyFlags & 0x100)\n"),
+    ("src/ingame/game_dialogs.cpp", ROOM,
+     "    Layer* layer = LoadGuiLayer(&g_game->gui, \"UNITINFOx.GUI\", 0x1000);\n",
+     "    if (!ta_room_for_menu())\n        return;\n    Layer* layer = LoadGuiLayer(&g_game->gui, \"UNITINFOx.GUI\", 0x1000);\n"),
+    ("src/ingame/game_dialogs.cpp", ROOM,
+     "    g_game->lobbyUiDirtyFlags = (f & 0xff3f) | 0x20;\n",
+     "    if (!ta_room_for_menu())\n        return;\n    g_game->lobbyUiDirtyFlags = (f & 0xff3f) | 0x20;\n"),
+    # The mark "the menu is open" before the call, as the TAB menu has it: a refusal takes it away.
+    ("src/ingame/keys.cpp", ROOM,
+     "                OpenInGameOptions();\n                g_game->ordersPanelFlags_37ebe.b0 = 1;\n",
+     "                g_game->ordersPanelFlags_37ebe.b0 = 1;\n                OpenInGameOptions();\n"),
+    ("src/frontend/options.cpp", ROOM,
+     "    if (IsCurrentGadgetNamed(gui, \"LOADGAME\")) {\n        PlaySoundByName(\"Options\", 0);\n        ShowLoadGameScreen();\n",
+     "    if ((IsCurrentGadgetNamed(gui, \"LOADGAME\") || IsCurrentGadgetNamed(gui, \"PREFS\")\n"
+     "         || IsCurrentGadgetNamed(gui, \"HELP\") || IsCurrentGadgetNamed(gui, \"MISSION\")) && !ta_room_for_screen()) {\n"
+     "        ClearSelectedGadget(gui);\n        return;\n    }\n"
+     "    if (IsCurrentGadgetNamed(gui, \"LOADGAME\")) {\n        PlaySoundByName(\"Options\", 0);\n        ShowLoadGameScreen();\n"),
     # Orders that the player adds with Shift, and builds that a factory gets.
     ("src/orders/order_list.cpp", ROOM, "    AddOrder(MissionType(kind), remove, owner, (Unit*)id, (Vec3*)pos, param_6, param_7);\n",
      "    if (remove && !ta_room_for_order())\n        return;\n"
@@ -705,6 +727,35 @@ LOW_MEMORY_EDITS = (
      "            return;\n"
      "        }\n\n"
      "        int n2 = g_game->playerCount;\n        int c2 = 0;\n"),
+    # The game's frame keeps its memory when the size changes (port/rt/game/ta_screen.cpp).
+    ("src/game/game_state.cpp", KEEP_FRAME,
+     "    g_game->screen = (void*)AllocSurface(g_offscreenSurfaceName, g_game->width_37e1f,\n"
+     "                                      g_game->screenHeight);\n",
+     "    g_game->screen = ta_screen_make(g_game->width_37e1f, g_game->screenHeight);\n"),
+    ("src/game/game_state.cpp", KEEP_FRAME, "        GameFreeThunk((int*)g_game->screen);\n", ""),
+    ("src/game/game_state.cpp", KEEP_FRAME,
+     "        g_game->screen = (void*)AllocSurface(g_offscreenSurfaceName, g_game->width_37e1f, g_game->screenHeight);\n",
+     "        g_game->screen = ta_screen_make(g_game->width_37e1f, g_game->screenHeight);\n"),
+    ("src/game/game_load.cpp", KEEP_FRAME,
+     "            GameFreeThunk((void*)g_game->screen);\n            g_game->screen = 0;\n            SetRestoreSurface(0);\n"
+     "            RestoreScreen();\n            host_window_place(0, 0, 0x280, 0x1e0);\n            SetResolution(0x280, 0x1e0);\n"
+     "            g_game->screen = (void*)AllocSurface(\"OFFSCREEN\", g_game->width_37e1f, g_game->screenHeight);\n",
+     "            g_game->screen = 0;\n            SetRestoreSurface(0);\n"
+     "            RestoreScreen();\n            host_window_place(0, 0, 0x280, 0x1e0);\n            SetResolution(0x280, 0x1e0);\n"
+     "            g_game->screen = ta_screen_make(g_game->width_37e1f, g_game->screenHeight);\n"),
+    ("src/game/game_load.cpp", KEEP_FRAME,
+     "        BuildDataPath(aux, \"palettes\", \"guipal\", \"PAL\");\n        surfaceHandle",
+     "        ta_screen_reserve();\n"
+     "        BuildDataPath(aux, \"palettes\", \"guipal\", \"PAL\");\n        surfaceHandle"),
+    ("src/game/game_load.cpp", KEEP_FRAME,
+     "            GameFreeThunk((void*)g_game->screen);\n            g_game->screen = 0;\n            SetRestoreSurface(0);\n"
+     "            RestoreScreen();\n            host_window_place(0, 0, g_game->width_37f1b, g_game->height_37f1f);\n"
+     "            SetResolution(g_game->width_37f1b, g_game->height_37f1f);\n"
+     "            g_game->screen = (void*)AllocSurface(\"OFFSCREEN\", g_game->width_37e1f, g_game->screenHeight);\n",
+     "            g_game->screen = 0;\n            SetRestoreSurface(0);\n"
+     "            RestoreScreen();\n            host_window_place(0, 0, g_game->width_37f1b, g_game->height_37f1f);\n"
+     "            SetResolution(g_game->width_37f1b, g_game->height_37f1f);\n"
+     "            g_game->screen = ta_screen_make(g_game->width_37e1f, g_game->screenHeight);\n"),
     # The default, and the two places that put the defaults back: for all options and for the visual ones.
     ("src/game/settings.cpp", WIDE, "&Game::width_37f1b, 0x280, value);", "&Game::width_37f1b, 800, value);"),
     ("src/frontend/options.cpp", WIDE,
@@ -729,7 +780,8 @@ DECLARING = (
     ("unsigned char* __cdecl ta_save_box(void*, int);\n", ("src/map/plot_map.cpp",)),
     (DECLARE_MAP_LIST, ("src/frontend/map_enum.cpp",)),
     ("int __cdecl ta_room_for_picture(void);\n", ("src/frontend/frontend.cpp",)),
-    ("int __cdecl ta_room_for_save_screen(void);\nvoid __cdecl ta_room_for_menu(void);\n", ("src/frontend/options.cpp",)),
+    ("int __cdecl ta_room_for_save_screen(void);\nint __cdecl ta_room_for_menu(void);\nint __cdecl ta_room_for_screen(void);\n", ("src/frontend/options.cpp",)),
+    ("int __cdecl ta_room_for_menu(void);\n", ("src/ingame/game_dialogs.cpp",)),
     ("int __cdecl ta_room_for_order(void);\n", ("src/orders/order_list.cpp",)),
     ("void __cdecl ta_unit_limit_wanted(int);\n", ("src/game/game_state.cpp",)),
     (DECLARE, ("src/scripts/scripts_apply.cpp", "src/units/unit_types.cpp", "src/units/units.cpp",
@@ -739,6 +791,8 @@ DECLARING = (
     (DECLARE_SOUNDS, ("src/sound/sound.cpp",)),
     ("struct UnitDrawView;\nstruct Vec3;\nint __stdcall ta_sweet_spot(UnitDrawView*, int, Vec3*);\n", ("src/scripts/piece_queries.cpp",)),
     ("class PassMap;\nint ta_pass_cells(PassMap*, int, int, int, int);\n", ("src/map/pass_map.cpp",)),
+    ("void* __cdecl ta_screen_make(int, int);\nvoid __cdecl ta_screen_reserve(void);\n",
+     ("src/game/game_state.cpp", "src/game/game_load.cpp")),
     (DECLARE_FRAMES, ("src/graphics/surface.cpp", "src/gui/mouse.cpp")),
     (DECLARE_FEATURES, ("src/map/features.cpp",)),
     (DECLARE_MATCH, ("src/game/main_loop.cpp", "src/frontend/frontend.cpp", "src/frontend/campaign_menu.cpp")),

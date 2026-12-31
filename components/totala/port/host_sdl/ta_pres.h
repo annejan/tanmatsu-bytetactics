@@ -100,6 +100,11 @@ void ta_frames_changed_part(int *x0, int *y0, int *x1, int *y1);
  */
 int ta_frames_screen_spare(void);
 #endif
+/*
+ * The game calls this before it loads a match of this size: the frames get
+ * their memory now and keep it, whatever size they have until then.
+ */
+void ta_frames_reserve(int width, int height);
 /* Size of that picture, or 0 by 0. */
 void ta_frames_screen_size(int *width, int *height);
 /* 1 when the picture or its colours changed since the last lock. */
