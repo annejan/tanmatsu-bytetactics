@@ -35,6 +35,7 @@ MAP_PARTS = "the map file without its tile pictures (port/rt/game/ta_map_load.cp
 FEATURE_FILES = "feature definitions stay on the card (port/rt/game/ta_feature_tdf.cpp)"
 MATCH = "the start of a match (port/rt/game/ta_match_start.cpp)"
 LOW_MEMORY = "sizes for the badge's memory"
+WIDE = "a match fills the badge's panel, 800x480, unless the settings have a size"
 FRAMES = "pictures change hands by pointer (port/host_sdl/ta_frames.c)"
 WALK = "only the units that exist are looked at (port/rt/ta_walk.h)"
 INLINE = "the block's start without a call"
@@ -704,6 +705,13 @@ LOW_MEMORY_EDITS = (
      "            return;\n"
      "        }\n\n"
      "        int n2 = g_game->playerCount;\n        int c2 = 0;\n"),
+    # The default, and the two places that put the defaults back: for all options and for the visual ones.
+    ("src/game/settings.cpp", WIDE, "&Game::width_37f1b, 0x280, value);", "&Game::width_37f1b, 800, value);"),
+    ("src/frontend/options.cpp", WIDE,
+     "    if (!g_game->bits_2a44_1.bit2) {\n        g_game->width_37f1b = 640;\n",
+     "    if (!g_game->bits_2a44_1.bit2) {\n        g_game->width_37f1b = 800;\n"),
+    ("src/frontend/options.cpp", WIDE,
+     ".flag.flag) {\n            g_game->width_37f1b = 640;\n", ".flag.flag) {\n            g_game->width_37f1b = 800;\n"),
 )
 
 # (declarations, files that need them at their top)

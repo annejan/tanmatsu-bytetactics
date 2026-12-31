@@ -42,7 +42,7 @@ typedef struct {
 typedef bool (*ppa_event_callback_t)(ppa_client_handle_t client, ppa_event_data_t *event, void *user);
 typedef struct {
     portMUX_TYPE spinlock;
-    SemaphoreHandle_t sem;
+    bool busy;
     STAILQ_HEAD(trans, ppa_trans_s) trans_stailq;
 } ppa_engine_t;
 struct ppa_client_t {
@@ -60,6 +60,7 @@ typedef struct ppa_trans_s {
     SemaphoreHandle_t sem;
     ppa_client_t *client;
     void *user_data;
+    bool blocking;
 } ppa_trans_t;
 typedef struct {
     ppa_engine_t *ppa_engine;
@@ -159,9 +160,9 @@ bool ppa_recycle_transaction(ppa_client_handle_t ppa_client, ppa_trans_t *trans_
 /* More choices than one order needs. */
 #define CHOICES 16
 
-static struct semaphore g_engine_sem, g_trans_sem[2];
+static struct semaphore g_trans_sem[2];
 static struct queue g_queue;
-static ppa_engine_t g_engine = { .sem = &g_engine_sem };
+static ppa_engine_t g_engine;
 static ppa_client_t g_client;
 static ppa_dma2d_trans_on_picked_config_t g_picked = { &g_engine };
 static dma2d_trans_config_t g_desc = { &g_picked };
@@ -233,7 +234,7 @@ static void one_order(unsigned order)
     }
     STAILQ_INSERT_TAIL(&g_engine.trans_stailq, &g_trans[0], entry);
     g_client.trans_cnt = 1;
-    g_engine_sem.count = 0;
+    g_engine.busy = true;
     g_running = &g_trans[0];
     g_started = 1;
     g_ended = 0;
@@ -254,7 +255,7 @@ static void one_order(unsigned order)
         }
     }
     check(g_ended == 2 && g_running == NULL && g_client.trans_cnt == 0 && g_queue.count == 2, "both jobs are ended");
-    check(STAILQ_EMPTY(&g_engine.trans_stailq) && g_engine_sem.count == 1, "the engine is free after them");
+    check(STAILQ_EMPTY(&g_engine.trans_stailq) && !g_engine.busy, "the engine is free after them");
 }
 
 int main(void)

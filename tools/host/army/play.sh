@@ -6,6 +6,7 @@
 #   tools/host/army/play.sh <out folder> <script> [KiB of heap, 17728]
 #
 # TA_BIN: the program, a PC build with TA_BADGE=1. MAP: the skirmish map.
+# WIDTH: 640 for a match at 640x480, the default is the program's (800 with TA_BADGE=1).
 # UNITS: the unit limit of a player. BH_LATER_S, BH_LATER_KB: see badgeheap.c.
 set -u
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -14,6 +15,7 @@ rm -rf "$out/home"; mkdir -p "$out/home"
 [ -n "${UNITS:-}" ] && printf '[Preferences]\nUnitLimit=%s\n' "$UNITS" > "$out/home/totala.ini"
 # The first two values allow all cheat codes; the code itself is too long for the chat line. The match goes on without commanders.
 { printf '[Total Annihilation]\nDisplaymodeDepth=int:256\nGames=int:1\nSkirmishCommanderDeath=int:0\n'
+  [ -n "${WIDTH:-}" ] && printf 'DisplaymodeWidth=int:%s\nDisplaymodeHeight=int:480\n' "$WIDTH"
   [ -n "${MAP:-}" ] && echo "SkirmishMap=str:$MAP"; } > "$out/home/settings.ini"
 cp "$out/home/settings.ini" "$out/settings.start"
 last=$(tail -1 "$script" | cut -d' ' -f1)

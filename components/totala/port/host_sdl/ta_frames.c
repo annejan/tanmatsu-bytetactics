@@ -553,7 +553,7 @@ int host_display_has_back_buffer(void)
 
 int host_display_mode_list(struct host_display_mode *modes, int max, int *count)
 {
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) || defined(TA_PANEL_SIZES)
     /* What the badge's panel holds: the size of the menus, and the whole panel. */
     static const short sizes[][2] = { { 640, 480 }, { 800, 480 } };
 #else

@@ -12,6 +12,7 @@
 
 #include "bsp/device.h"
 #include "esp_heap_caps.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "esp_pm.h"
 #include "esp_pthread.h"
@@ -283,6 +284,11 @@ void tan_start(tan_fatal_fn fatal)
     int err;
 
     g_fatal = fatal;
+#if !CONFIG_LOG_DEFAULT_LEVEL_NONE && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+    /* ESP-IDF v6.1 starts the lowest size of the pool that it adds after the start at 0, so the heartbeat's least
+       free internal RAM would read 64 KB too low. Count from here (port-kit/components/tpk_heartbeat). */
+    heap_caps_monitor_local_minimum_free_size_start();
+#endif
 #if CONFIG_PM_ENABLE
     /* The sdkconfig turns on frequency scaling. The game wants full speed. */
     static esp_pm_lock_handle_t pm_lock;

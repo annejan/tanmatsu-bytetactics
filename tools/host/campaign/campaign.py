@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Write an input script (TA_SCRIPT) that plays campaign missions from the menus.
 
-  tools/host/campaign/campaign.py [--badge] <steps> > script.txt
+  tools/host/campaign/campaign.py [--badge] [--640] <steps> > script.txt
 
 The steps are one string, separated by ';':
 
@@ -35,6 +35,9 @@ The steps are one string, separated by ';':
 
 --badge: the times for the badge: the first click at 20 s, 60 s for the loading
 of a mission, at least 3 s between two lines of typing. Without it the PC's.
+--640: for matches at 640x480. Without it they are 800x480, the badge's default,
+where the screens in the middle of a match are 80 pixels further to the right.
+The step "size" sets the size itself.
 """
 import sys
 
@@ -46,6 +49,7 @@ DOWN = 0x28
 OUT: list[tuple[int, str]] = []
 NOW = 0
 BADGE = False
+MIDDLE = 80  # how far right the screens of a match are, against 640x480
 
 
 def at(line: str, then: int) -> None:
@@ -136,10 +140,13 @@ def menu(y: int, then: int) -> None:
 
 
 def main() -> None:
-    global BADGE, NOW
+    global BADGE, MIDDLE, NOW
     args = sys.argv[1:]
     if args and args[0] == "--badge":
         BADGE = True
+        args = args[1:]
+    if args and args[0] == "--640":
+        MIDDLE = 0
         args = args[1:]
     if len(args) != 1:
         raise SystemExit(__doc__)
@@ -174,7 +181,7 @@ def main() -> None:
             click(60, 439, step(700, 2000))  # Resume
         elif what == "load":
             menu(170, step(1500, 5000))
-            load_screen()
+            load_screen(MIDDLE)
         elif what == "menuload":
             NOW = max(NOW, step(2500, 20000))
             click(190, 406, step(2000, 4000))
@@ -214,9 +221,9 @@ def main() -> None:
             shot()
         elif what == "exit":
             menu(379, step(1000, 3000))
-            click(385, 191, step(1000, 3000))  # Exit to Menu
+            click(385 + MIDDLE, 191, step(1000, 3000))  # Exit to Menu
             shot()
-            click(306, 256, step(3000, 8000))  # Yes: surrender
+            click(306 + MIDDLE, 256, step(3000, 8000))  # Yes: surrender
             NOW += step(3000, 5000)
             shot()
         elif what == "pause":
@@ -228,7 +235,7 @@ def main() -> None:
             at("quit", 0)
         else:
             raise SystemExit(f"campaign.py: unknown step {what}")
-    print(f"# campaign.py {'--badge ' if BADGE else ''}\"{args[0]}\"")
+    print(f"# campaign.py {'--badge ' if BADGE else ''}{'' if MIDDLE else '--640 '}\"{args[0]}\"")
     for ms, line in OUT:
         print(line if line.startswith("#") else f"{ms} {line}")
 
@@ -242,9 +249,9 @@ def save_screen(name: str) -> None:
     shot()
 
 
-def load_screen() -> None:
+def load_screen(right: int = 0) -> None:
     shot()
-    click(485, 366, step(4000, 60000))
+    click(485 + right, 366, step(4000, 60000))
     shot()
 
 

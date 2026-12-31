@@ -73,6 +73,10 @@ const unsigned int kMatchHeap = 3700u << 10;
 const unsigned int kBattleHeap = 2500u << 10;
 // Free in the heap when the player starts a skirmish: 10.9 MB on the badge.
 const unsigned int kMenuHeap = 10800u << 10;
+// All of these at 640x480. A larger picture takes more for each of its pixels
+// above that: four frames, and 2.6 bytes in the cache of the units' pictures
+// (InitUnitPictureCache()). 507 KB at 800x480.
+const int kMenuPixels = 640 * 480;
 const int kManyFeatures = 75; // kinds; a map with fewer never had too many pictures
 
 struct FeatureName {
@@ -163,6 +167,13 @@ unsigned int FeaturePictures(const char* path)
     return bytes;
 }
 
+// What the picture of a match takes more than the menus'.
+unsigned int LargerPicture()
+{
+    int more = g_game->width_37f1b * g_game->height_37f1f - kMenuPixels;
+    return more > 0 ? (unsigned int)more * 33 / 5 : 0;
+}
+
 void MoveOffset(int* head, int word, int from, int by)
 {
     if (head[word] >= from)
@@ -239,7 +250,7 @@ static bool Fits(unsigned int needed, unsigned int limit, unsigned int units)
 static bool PicturesFit(const char* path)
 {
     unsigned int pictures = FeaturePictures(path);
-    return pictures == 0 || pictures + kMatchHeap + kBattleHeap <= tacrt_heap_free();
+    return pictures == 0 || pictures + LargerPicture() + kMatchHeap + kBattleHeap <= tacrt_heap_free();
 }
 
 // 1 when there is room for a match on this map with this many units: in the
