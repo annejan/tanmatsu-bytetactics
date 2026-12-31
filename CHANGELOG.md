@@ -5,13 +5,9 @@ Versions before 0.1.5 are described with their
 
 ## 0.1.5 (not released yet)
 
-- **A match fills the whole screen: 800x480**, was 640x480. This is the new
-  default, and what **Restore Default** in the visual options sets. The menus
-  stay at 640x480.
-- **If you played an older version, you keep 640x480** until you change it, because
-  the game wrote that size to its settings at the first start. To change it, with
-  no match running: **Single**, **Options**, **Visuals**, move the slider
-  **Screen Size** to 800 X 480, then **OK**. The same slider brings 640x480 back.
+- **A match can fill the whole screen: 800x480.** The default stays 640x480. To
+  change it, with no match running: **Single**, **Options**, **Visuals**, move the
+  slider **Screen Size** to 800 X 480, then **OK**.
 - A saved game from an older version, made at 640x480, loads at 800x480.
 - The larger picture takes about 0.5 MB more memory. In a very large battle the game
   stops making new units a little sooner, and can refuse a save a little sooner,

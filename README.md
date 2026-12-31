@@ -17,9 +17,8 @@ game. See [Licence](#licence).
 An early version, first played on a Tanmatsu on 2026-12-23.
 
 - The menus, a skirmish on a small map and the sound effects work.
-- A match is 800x480, the whole screen. The menus are 640x480, in the middle of
-  the screen. You can go back to 640x480 for a match: see
-  [Size of the picture](#size-of-the-picture).
+- A match is 640x480, in the middle of the screen, or 800x480, the whole screen:
+  see [Size of the picture](#size-of-the-picture). The menus are 640x480.
 - **All speeds in this list were measured at 640x480.** At 800x480
   there was only a short look around on the badge, without a battle. Its speed
   is not measured yet. The picture has a quarter more pixels.
@@ -69,14 +68,13 @@ The game writes its settings and saved games to the same folder.
 
 ## Size of the picture
 
-Since version 0.1.5 a new installation plays matches at 800x480. To choose:
+A new installation plays matches at 640x480. To choose:
 **Single**, **Options**, **Visuals**, then the slider **Screen Size**, and
 **OK**. It has two places, 640x480 and 800x480. **Restore Default** on that
-screen sets 800x480. The slider is not there while a match runs.
+screen sets 640x480. The slider is not there while a match runs.
 
 **An update does not change your size.** The game writes the size to
-`settings.ini` at its first start, so if you played an older version you keep
-640x480 until you move the slider.
+`settings.ini` at its first start, and keeps it until you move the slider.
 
 A saved game does not hold the size: one that was saved at 640x480 loads at
 800x480, and the other way round (tested on a PC).

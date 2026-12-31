@@ -35,7 +35,7 @@ The steps are one string, separated by ';':
 
 --badge: the times for the badge: the first click at 20 s, 60 s for the loading
 of a mission, at least 3 s between two lines of typing. Without it the PC's.
---640: for matches at 640x480. Without it they are 800x480, the badge's default,
+--640: for matches at 640x480. Without it they are 800x480,
 where the screens in the middle of a match are 80 pixels further to the right.
 The step "size" sets the size itself.
 """

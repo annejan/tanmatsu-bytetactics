@@ -7,7 +7,7 @@
 # It has the badge's one repair of the game ("quirk"): no end when scouts find no enemy.
 #
 # TA_BIN: the program, a PC build with TA_BADGE=1. MAP: the skirmish map.
-# WIDTH: 640 for a match at 640x480, the default is the program's (800 with TA_BADGE=1).
+# WIDTH: 640 for a match at 640x480, the default is the program's.
 # UNITS: the unit limit of a player. BH_LATER_S, BH_LATER_KB: see badgeheap.c.
 set -u
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
