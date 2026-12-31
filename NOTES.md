@@ -1144,10 +1144,10 @@ Not run on the badge yet. Before this version the owner had a very short look ar
 
 | release build | 0.1.4 | 0.1.5 |
 |---|---|---|
-| `application.bin` | 2,252,608 bytes | 2,272,576 bytes |
+| `application.bin` | 2,252,608 bytes | 2,273,840 bytes |
 | code in internal RAM (`.iram0.text`) | 133,024 bytes | 134,942 bytes |
 | static data in internal RAM (`.dram0`, `.dram1`) | 49,264 bytes | 49,176 bytes |
-| static PSRAM | 193,000 bytes | 193,000 bytes |
+| static PSRAM | 193,000 bytes | 193,008 bytes |
 
 Another port lost about 11 KB of internal RAM to v6.1.1 while running. With the 1.8 KB
 above, the least free internal RAM should be about 176 KB in the big battle and about
@@ -1232,8 +1232,8 @@ Two faults came out of it, both repaired:
   so at 640x480 too, by the code.
 
 After the repair all twelve cases end with exit 0, and so do two at 640x480. While a match loads,
-the least free heap is about 0.2 MB lower than before, because the frames are large already:
-1.8 to 2.0 MB in this battle. The line of text of the refused menu was not looked at in a picture:
+the least free heap is 0.1 to 0.3 MB lower than before, because the frames are large already:
+1.7 to 2.0 MB with this battle. The line of text of the refused menu was not looked at in a picture:
 the picture for the test needs memory too. Not guarded: the build menus at the side, which
 the game loads when a unit is selected.
 
