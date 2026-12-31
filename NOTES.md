@@ -1108,12 +1108,16 @@ request 361. On the badge it loaded the battle of 220 units, played on, saved an
 ## Build 7 (2026-12-31), version 0.1.5
 
 Not run on the badge yet. Before this version the owner had a very short look around at
-800x480 on the badge, without a real battle. No frame rate was measured there.
+800x480 on the badge, without a real battle. No frame rate was measured there. Whether
+800x480 stays the default is decided by the measured battle on the badge.
 
 ### Decisions
 
-- **640x480 stays the default of a match.** 800x480 is on the slider (Single, Options,
-  Visuals, Screen Size).
+- **800x480 is the default of a match** (`overlay.py`, reason `WIDE`): the first start and
+  both places where Restore Default sets a size. A `settings.ini` with a size keeps it. The
+  game writes that file at the first start, so players of older versions keep 640x480 until
+  they move the slider (Single, Options, Visuals, Screen Size). No change behind their back:
+  the port cannot see whether they chose it.
 - **The menus stay at 640x480**: their pictures are that size.
 - **The map check counts the larger picture**: 507 KB, by arithmetic from four frames and the
   cache of the units' pictures. The check at Start counts it: at most about 4.1 MB of pictures
@@ -1153,8 +1157,8 @@ above, the least free internal RAM should be about 176 KB in the big battle and 
 
 With `TA_BADGE=1`, 16,496 KB of heap and pictures looked at:
 
-- In the builds of these tests the default was 800x480. First start without `settings.ini`:
-  that size in the file, menus at 640x480. The slider: 640x480 is kept after OK.
+- First start without `settings.ini`: 800x480 in the file, menus at 640x480.
+- The slider: 640x480 is kept after OK, Restore Default brings 800x480 back.
 - A skirmish, the first Arm and the first Core mission: bars at the top and bottom to the
   right edge, side panel, minimap, build menu and a building placed, scrolling at all four
   edges.
