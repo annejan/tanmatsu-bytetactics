@@ -327,13 +327,21 @@ Before the first badgelink command: `badge_claim` with
   megabytes free: the loaded level leaves the heap in pieces. Take the memory for the match's
   picture before the load and keep it. Test it with the size of the menus and of the game
   different. Look at the largest free piece, not only at the sum. Source: `ta_screen.cpp`,
-  "Saves with little memory" in build 7. Badge: no (PC with the badge's heap). Belongs:
+  "Saves with little memory" in build 7. Badge: yes (the repaired program loads and plays at the
+  larger size), no (the fault, which was made on a PC with the badge's heap). Belongs:
   port-game references, the part on memory.
 - To test a save with little memory, take the memory at the moment the program creates the
   file, after its own check has passed (interpose `open`, `fopen` and `rename`), and give it back
   at the rename. Then load the result in the same run: here the save was good each time, and the
   load after it was what failed. Source: `tools/host/army/badgeheap.c`. Badge: no. Belongs:
   port-game references, the part on tests.
+- ESP-IDF v6.1.1 can take about 10 KB of internal RAM before the app's own code starts, and
+  FATFS's buffers need not be the reason: this port asked for them in PSRAM before and after
+  (`CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y`) and lost 10.4 KB all the same. Log the free and the
+  least free internal RAM at the start of the app, in the menu and in play, so that two
+  versions can be compared step by step, and compare runs with music only with runs with music.
+  Source: "Internal RAM, step by step" in build 7. Badge: yes. Belongs: port-game
+  references/scaffold/size-and-make.md.
 - A program that a build asks for may not be needed at all. This port's release file
   is the same without the original exe, except for the version, the times and the
   checksums (89 bytes). Rebuild an old release and compare it before a text says that
@@ -344,7 +352,8 @@ Before the first badgelink command: `badge_claim` with
   changes under the engine's lock. A project with a repaired copy of v6.0.2's
   `ppa_core.c` can drop that repair and keep only its 8-bit input. Source: v6.1.1
   components/esp_driver_ppa/src/ppa_core.c; 944363d; test_ppa.c runs it in every order
-  of two cores. Badge: no. Belongs: port-game references/scaffold/size-and-make.md.
+  of two cores. Badge: yes (two runs of three minutes, no stuck job), no (the old fault was
+  not provoked). Belongs: port-game references/scaffold/size-and-make.md.
 - A new default does not reach a player whose settings file already has the old one,
   and an engine that writes all its settings at the first start gives every player such
   a file. Say in the changelog where to change it. Source: CHANGELOG.md, 0.1.5.
@@ -352,11 +361,12 @@ Before the first badgelink command: `badge_claim` with
 - A wider picture costs more than its frames: this engine also sizes a cache by the
   picture. Count each allocation that depends on the size, and give the memory checks
   that were tuned at the old size the difference. Source:
-  components/totala/port/rt/game/ta_map_load.cpp, LargerPicture() (61f3064). Badge: no.
-  Belongs: port-game references/storage-memory.md.
+  components/totala/port/rt/game/ta_map_load.cpp, LargerPicture() (61f3064). Badge: yes:
+  499 KB less at the lowest point, 507 KB by arithmetic. Belongs: port-game references/storage-memory.md.
 - To compare two settings by their frame rate, load one saved battle in both runs, with
   a settings folder for each run. A battle made by typed cheat codes is another one in
-  each run. Source: build 7 below. Badge: no. Belongs: port-game
+  each run. The two fights still drift apart, so compare lines with equal numbers of units.
+  Source: build 7 below. Badge: yes. Belongs: port-game
   references/playtest.md, "Unattended runs".
 - Two crashes that both read "`Illegal instruction` on core 1 in `IDLE1`" have
   different causes. That line only says that an assert fired there: look up the
@@ -1107,9 +1117,9 @@ request 361. On the badge it loaded the battle of 220 units, played on, saved an
 
 ## Build 7 (2026-12-31), version 0.1.5
 
-Not run on the badge yet. Before this version the owner had a very short look around at
-800x480 on the badge, without a real battle. No frame rate was measured there. Whether
-800x480 stays the default is decided by the measured battle on the badge.
+Run on the badge by a script on 2027-01-01: one saved battle at both sizes, see "Build 7 on
+the badge" below. By hand there was only a very short look around at 800x480, before this
+version and without a battle. With the figures of the battle 800x480 stays the default.
 
 ### Decisions
 
@@ -1151,7 +1161,8 @@ Not run on the badge yet. Before this version the owner had a very short look ar
 
 Another port lost about 11 KB of internal RAM to v6.1.1 while running. With the 1.8 KB
 above, the least free internal RAM should be about 176 KB in the big battle and about
-140 KB with music (build 5: 189,227 and 152,899 bytes). 120 KB is the limit. By arithmetic.
+140 KB with music (build 5: 189,227 and 152,899 bytes). 120 KB is the limit. By arithmetic;
+the badge had 130,607 bytes with music, see "Build 7 on the badge".
 
 ### Tested on the PC
 
@@ -1194,7 +1205,7 @@ With `TA_BADGE=1`, 16,496 KB of heap and pictures looked at:
   SAME, 20 million rounds. `badge_sim_test.sh`: BADGE SIMULATION SAME, five matches of 1,200
   ticks with the badge's own library in rvrun.
 
-Not tested: anything on the badge, the other 173 missions at 800x480, a full card, network
+Not tested: a save in a battle at 800x480 on the badge, the other 173 missions at 800x480, a full card, network
 play. The PC scripts now switch on the badge's one quirk: without it a loaded match on Sail
 Away ended when the scouts found no enemy, at both sizes, as version 3.1c does.
 
@@ -1237,9 +1248,44 @@ the least free heap is 0.1 to 0.3 MB lower than before, because the frames are l
 the picture for the test needs memory too. Not guarded: the build menus at the side, which
 the game loads when a unit is selected.
 
-### To measure on the badge
+### Build 7 on the badge
 
-1. The same saved battle of 222 units at 640x480 and at 800x480: pictures a second at equal
-   numbers of units (`time:` lines). The README's speeds are from 640x480.
-2. The least free PSRAM and internal RAM in the `alive` lines of both.
-3. The sound at the launcher's volume, by ear.
+2027-01-01, test build `v0.1.4-12-g8431c16`: the saved battle of 222 units on Canal Crossing,
+loaded from the menu and left alone for 78 s, once at each size. Played by a script, silent
+(volume 0 in the game), music decoded. Both runs ended with code 0, the pictures are right.
+
+| | 640x480 | 800x480 |
+|---|---|---|
+| pictures a second, each 10 s | 11.1, 15.4, 18.9, 21.4, 21.1, 25.0, 24.3 | 9.9, 12.8, 15.7, 17.2, 17.9, 18.2, 19.2 |
+| units in the same lines | 206, 191, 179, 170, 154, 155, 144 | 209, 193, 185, 173, 167, 150, 147 |
+| steps a second | 30 | 30 |
+| least free PSRAM | 1,983 KB | 1,484 KB |
+| least free internal RAM | 130,607 bytes | 130,607 bytes |
+
+The size takes nothing from the internal RAM. No save was made in these runs.
+
+### Internal RAM, step by step
+
+The 176 KB above was for a battle without music. These runs decode music, so the figure to
+compare with was 140 KB, and the badge had 9 KB less than that. Against build 5's 152,899
+bytes with music it is 22.3 KB less. The steps come from a log of a test build of 0.1.3:
+
+| internal RAM, bytes | 0.1.3 | build 7 | less |
+|---|---|---|---|
+| free when the game starts (`mem (start)`) | 289,611 | 276,807 | 12,804 |
+| free in the menu | 196,643 | 183,139 | 13,504 |
+| least, below what is free | 7,172 | 15,992 | 8,820 |
+
+- 2.4 KB of the first line is static code and data. The other 10.4 KB are taken before the
+  game starts, so by ESP-IDF v6.1.1, the board's drivers or the port kit. The map does not
+  show who takes them. FATFS should not be it: it asked for PSRAM before and after.
+- The last line is for a moment only. Two short allocations, 8,820 and 7,172 bytes, now come
+  at the same time: once while the saved game was being opened and once at a change of the
+  music track. Which code makes the first one is not known.
+- Music takes 36.4 KB when the match starts, as before.
+- No repair: nothing here is small and sure, and 130 KB is above the limit of 120 KB. The
+  release build has 12.7 KB less static code and data in internal RAM than this test build,
+  so it should have about 143 KB. By arithmetic. If it gets tight, the first thing to take out is
+  the block of 75 functions in `internal_code.txt`.
+
+Still open: the sound at the launcher's volume, by ear.

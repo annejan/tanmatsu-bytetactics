@@ -3,7 +3,7 @@
 Versions before 0.1.5 are described with their
 [releases](https://github.com/annejan/tanmatsu-bytetactics/releases).
 
-## 0.1.5 (not released yet)
+## 0.1.5 (2027-01-01)
 
 - **A match fills the whole screen: 800x480**, was 640x480. This is the new
   default, and what **Restore Default** in the visual options sets. The menus
@@ -27,6 +27,7 @@ Versions before 0.1.5 are described with their
 - Built with ESP-IDF v6.1.1 (was v6.0.2) and tanmatsu-port-kit v0.4.2.
 - The build no longer needs the original `TotalA.exe`.
 
-Not measured yet: the number of pictures a second at 800x480. On the badge there was
-only a short look around at that size, without a battle, before this version.
-Version 0.1.5 itself was tested on a PC only so far.
+In a saved battle that a script played on the badge at both sizes, 800x480 showed 10
+pictures a second with 209 units and 18 with 150. At 640x480 it was 11 with 206 units and
+25 with 155. The match kept its speed at both. By hand there was only a very short look
+around at 800x480, without a battle. Most of the other tests ran on a PC.
